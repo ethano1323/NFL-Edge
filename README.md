@@ -1,10 +1,35 @@
-# NFL Game Edge Model (spreads, moneylines, totals), v2
+# NFL Game Edge Model (spreads, totals, teasers), v2.2
 
 A static web app (GitHub Pages) plus a free scheduled data job (GitHub Actions). Each week it:
 1. Rebuilds opponent-adjusted team ratings from nflverse play-by-play: EPA, special teams, pace, pressure.
 2. Projects each game's margin and total two ways: **Pure model** and **Market-anchored**.
 3. Shops every US sportsbook for the best price and scores each side by gap (points) and expected value (EV).
 4. Sizes plays at 1u / 1.5u, sends new plays to Discord, tracks every flagged play automatically, and grades your saved bets.
+
+## New in v2.2: model-filtered teasers
+
+A **Teasers** tab finds 6-point, 2-team teaser legs that pass both checks:
+1. **The line is in a Wong range:** favorites −7.5 to −8.5 teased to −1.5 to −2.5, or underdogs +1.5 to +2.5 teased to +7.5 to +8.5. These cross both 3 and 7, the most common winning margins.
+2. **The model agrees:** the pure model is at least **1.0 pt** better than the line, and the game total is **51 or less**.
+
+Each week the best legs (highest model edge) are paired into 2-team teasers, never two legs from the same game.
+
+| Backtest (out-of-sample, closing lines) | Teasers | W-L | ROI at −120 | ROI at −130 |
+|---|---|---|---|---|
+| 2015–17 | 31 | 19-11-1 | +15.6% | +11.7% |
+| 2018–21 | 27 | 21-6 | +42.6% | +37.6% |
+| 2022–25 | 54 | 34-20 | +15.4% | +11.4% |
+| 2026 to date | 9 | 6-3 | +22.2% | +17.9% |
+| **2018–now** | **90** | **61-29** | **+24.3%** | **+19.9%** |
+
+- **Legs won:** 78.5% in 2018–now (break-even is 73.9% at −120). Underdog legs won 79.1%, favorite legs 76.4%.
+- **Since 2022, plain Wong teasers (no model filter) only break even.** The model filter is what makes the difference.
+- **Robustness:** every filter tested (edge 0.5–2.0, total cap 49–53) was profitable in every period.
+- **Volume is low:** about **0.5 teasers a week** (8 a season). Many weeks have none.
+- **Price:** bet at **DraftKings or FanDuel (−120)**, and avoid −130 or worse.
+- **Sample size:** it's still small (90 teasers). The live Teaser tracker grades every suggested teaser automatically.
+- **On the site:** each suggested teaser has **Save teaser** and **Skip** buttons, and teasers are graded in the Bet log. Discord alerts send new teasers as 🟣 lines.
+- **Settings:** total cap, edge, price and units are adjustable under Settings → Teaser rules.
 
 ## What changed in v2
 
@@ -136,7 +161,8 @@ Bets, skips, QB confirmations, injury ticks and settings all sync.
 3. **Questionable starters (optional):** on Games & QBs, tick the ones you think will sit.
 4. **Check line movement and agreement:** the **Line move** column shows whether the sharp line moved toward ✓ or away from ✗ the pick this week. Green rows mean both legs agree; those are the 1.5u plays that did best in the backtest.
 5. **Bet or skip:** place the bet and click **Save bet**, or choose a **Skip…** reason.
-6. **After the games:** nothing to do. The Bet log, Skipped plays and Play tracker grade themselves.
+6. **Teasers tab:** if a 2-team teaser is suggested, check that the lines are still in range at DraftKings or FanDuel, bet it at −120, and click **Save teaser**. A leg that moved out of range (e.g. +2.5 → +3) no longer qualifies; ↻ Refresh shows the current state.
+7. **After the games:** nothing to do. The Bet log, Skipped plays, Play tracker and Teaser tracker grade themselves.
 
 ## How the model works
 

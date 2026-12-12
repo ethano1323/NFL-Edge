@@ -35,11 +35,12 @@ details summary{cursor:pointer;color:var(--blue);margin:6px 0}.note{font-size:12
   <button class="sm" id="refreshBtn" onclick="refreshOdds()" title="Runs the workflow now and pulls fresh odds (6 credits). Needs a token in Settings.">↻ Refresh odds</button>
 </header>
 <nav id="tabs">
-  <button data-t="plays">Plays</button><button data-t="games">Games &amp; QBs</button><button data-t="teams">Team EPA</button>
+  <button data-t="plays">Plays</button><button data-t="teasers">Teasers</button><button data-t="games">Games &amp; QBs</button><button data-t="teams">Team EPA</button>
   <button data-t="log">Bet log</button><button data-t="tracker">Play tracker</button><button data-t="model">Model &amp; backtest</button><button data-t="settings">Settings</button>
 </nav>
 <main>
   <section id="t-plays"></section>
+  <section id="t-teasers" class="hidden"></section>
   <section id="t-games" class="hidden"></section>
   <section id="t-teams" class="hidden"></section>
   <section id="t-log" class="hidden"></section>
@@ -109,6 +110,37 @@ function sideTier(market, gapP, evP, cal, evA, sgapP, R) {
   if (!modes.length) return [0, []];
   return [(at === 2 || (pure && at && r.both_upgrade !== false)) ? 2 : 1, modes];
 }
+
+/* ============================ teasers (mirrors scripts/nflmodel.py + build_data.py) ============================ */
+function tRules() { const r = S.settings.teaser; return { ...D.teaser_rules, ...(r || {}) }; }
+function legOk(point, total, gap, R) {
+  const favBy = -point; let kind = null;
+  if (favBy >= R.fav_range[0] && favBy <= R.fav_range[1]) kind = "fav"; else if (point >= R.dog_range[0] && point <= R.dog_range[1]) kind = "dog"; else return [false, null];
+  if (total == null || total > R.total_max) return [false, kind];
+  if (gap == null || gap < R.edge_min) return [false, kind];
+  return [true, kind];
+}
+function teaserLegs(g, c) {
+  const R = tRules(), cons = g.market.us || g.market.sharp || {}, total = cons ? cons.total : null, out = [];
+  for (const side of ["home", "away"]) {
+    const mu = side === "home" ? c.pure.m : -c.pure.m;
+    const elig = g.offers.filter(o => o.region === "us" && o.market === "spread" && o.side === side && !S.settings.excluded.includes(o.key) && legOk(o.point, total, mu + o.point, { ...R, edge_min: -99, total_max: 999 })[1]);
+    if (!elig.length) continue;
+    const best = elig.reduce((a, b) => b.point > a.point ? b : a), gap = mu + best.point;
+    const [ok, kind] = legOk(best.point, total, gap, R);
+    out.push({ game_id: g.game_id, side, team: g[side], opp: g[side === "home" ? "away" : "home"], point: best.point, teased: best.point + R.points, book: best.book, kind, gap, total,
+      qualified: ok, why: ok ? null : (total != null && total > R.total_max ? `total ${total} > ${R.total_max}` : `model edge ${sg(gap)} < ${R.edge_min}`),
+      books: [...new Map(elig.map(o => [o.book, o.point])).entries()].sort((a, b) => b[1] - a[1]), confirmed: c.confirmed, started: c.started, kickoff: g.kickoff_utc });
+  }
+  return out;
+}
+function pairLegs(legs, size) {
+  const s = [...legs].sort((a, b) => b.gap - a.gap), out = [], used = new Set(); let cur = [];
+  for (const l of s) { if (used.has(l.game_id) || cur.some(c => c.game_id === l.game_id)) continue; cur.push(l); if (cur.length === size) { out.push(cur); cur.forEach(c => used.add(c.game_id)); cur = []; } }
+  return out;
+}
+function legRate(gap) { const r = D.teaser_leg_rates || {}; const k = Object.keys(r).find(k => { const [lo, hi] = k.replace("+", "-99").split("-").map(Number); return gap >= lo && gap < (hi || 99); }); return k ? r[k] : null; }
+const tLab = l => `${l.team} ${sg(l.point)} → ${sg(l.teased)}`;
 
 /* ============================ per-game computation ============================ */
 function qbSel(g, side) {
@@ -187,6 +219,7 @@ function moveTxt(g, p) {
   return `<span class="${m.toward ? "pos" : "neg"}" title="${m.src === "sharp" ? "Pinnacle" : "US median"} since first pull">${fmt(m.from)} → ${fmt(m.to)} ${m.toward ? "✓" : "✗"}</span>`;
 }
 function pickLabel(g, p) {
+  if (p.market === "teaser") return "Teaser: " + p.legs.map(l => `${l.team} ${sg(l.teased)}`).join(" / ");
   if (p.market === "total") return (p.side === "over" ? "Over " : "Under ") + p.point;
   const team = p.side === "home" ? g.home : g.away;
   return p.market === "ml" ? team + " ML" : team + " " + sg(p.point, 1).replace(".0", "");
@@ -207,8 +240,8 @@ function ago(t) { const s = (Date.now() - new Date(t)) / 1000; if (s < 3600) ret
 function kickTxt(g) { return new Date(g.kickoff_utc).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); }
 function render() {
   header();
-  ["plays", "games", "teams", "log", "tracker", "model", "settings"].forEach(t => $("#t-" + t).classList.toggle("hidden", t !== TAB));
-  ({ plays: rPlays, games: rGames, teams: rTeams, log: rLog, tracker: rTracker, model: rModel, settings: rSettings })[TAB]();
+  ["plays", "teasers", "games", "teams", "log", "tracker", "model", "settings"].forEach(t => $("#t-" + t).classList.toggle("hidden", t !== TAB));
+  ({ plays: rPlays, teasers: rTeasers, games: rGames, teams: rTeams, log: rLog, tracker: rTracker, model: rModel, settings: rSettings })[TAB]();
 }
 
 /* ---------- Plays ---------- */
@@ -235,7 +268,8 @@ function rPlays() {
     <div class="kpi">1.5u plays<b>${ready.filter(r => r.p.tier === 2).length}</b></div>
     <div class="kpi">Total risk<b>${units.toFixed(1)}u · $${(units * u).toFixed(0)}</b></div>
     <div class="kpi">Waiting on QB confirm<b>${rows.filter(r => !r.c.confirmed && !r.c.started).length}</b></div>
-    <div class="kpi">Flagged by both modes<b>${ready.filter(r => r.both).length}</b></div></div>
+    <div class="kpi">Flagged by both modes<b>${ready.filter(r => r.both).length}</b></div>
+    <div class="kpi">Teasers ready<b><a href="#" onclick="TAB='teasers';render();return false">${pairLegs(D.games.flatMap(g => teaserLegs(g, computeGame(g))).filter(l => l.qualified && l.confirmed && !l.started), 2).length}</a></b></div></div>
     <p class="note">Rule set ${esc(R.name)}: spreads = pure gap ≥ ${R.spread.pure_gap} pts (1u); totals = pure gap ${R.total.pure_gap}–${R.total.pure_gap_max ?? "∞"} pts with Cal. EV ≥ ${pct(R.total.pure_cal_floor ?? -1)}, <i>or</i> anchored EV ≥ ${pct(R.total.anch_ev[0], 0)}; 1.5u when both legs agree or anchored EV ≥ ${pct(R.total.anch_ev[1], 0)}.${R.ml.pure_on || R.ml.anch_on ? "" : " Moneylines off."} Green rows = both legs agree. "Model EV" is the pure model's (not calibrated); "Cal. EV" is the market-anchored EV. Line move ✓ = sharp line moved toward the pick since the first pull. ⚠ = gap over ${R.warn.spread} pts (spread) / ${R.warn.total} pts (total).</p></div>`;
   h += `<div class="card tw"><table><thead><tr><th>Size</th><th>Pick</th><th class="num">Price</th><th>Book</th><th>Game</th><th class="num">Model</th><th class="num">Market</th><th class="num">Gap</th><th class="num">Model EV</th><th class="num">Cal. EV</th><th>Line move</th><th>Modes</th><th>Flags</th><th></th></tr></thead><tbody>`;
   if (!rows.length) h += `<tr><td colspan="14" class="mute">No plays meet your thresholds right now.</td></tr>`;
@@ -258,6 +292,56 @@ function rPlays() {
   }
   h += `</tbody></table></div>`;
   $("#t-plays").innerHTML = h;
+}
+function rTeasers() {
+  const R = tRules(), u = S.settings.unit;
+  const legs = D.games.flatMap(g => teaserLegs(g, computeGame(g)));
+  const ready = legs.filter(l => l.qualified && l.confirmed && !l.started);
+  const pairs = pairLegs(ready, 2), three = ready.length >= 3 ? pairLegs(ready, 3).slice(0, 1) : [];
+  const B = BT && BT.teasers, TT = (D.tracker || {}).teasers || {};
+  const be = Math.sqrt(1 / dec(R.price)) * 100;
+  let h = `<div class="card"><b>Model-filtered 6-point teasers</b><p class="note">Wong legs (favorites ${R.fav_range[0]}–${R.fav_range[1]} teased to ${R.fav_range[0] - R.points}–${R.fav_range[1] - R.points}; underdogs +${R.dog_range[0]}–${R.dog_range[1]} teased to +${R.dog_range[0] + R.points}–${R.dog_range[1] + R.points}), only when the pure model is at least ${R.edge_min} pt better than the line and the total is ${R.total_max} or less. Two-team at ${am(R.price)}: break-even ${be.toFixed(1)}% per leg. Bet at DraftKings or FanDuel (−120); avoid −130 or worse.</p>`;
+  if (B && B.teasers) { const a = B.teasers["2018-now"] || {}; h += `<div class="grid">
+    <div class="kpi">Backtest 2018–now<b>${a.wins}-${a.losses}</b></div><div class="kpi">ROI at −120<b class="pos">${sg(a.roi_pct)}%</b></div><div class="kpi">ROI at −130<b class="pos">${sg(a.roi_at_130_pct)}%</b></div>
+    <div class="kpi">Legs won (2018–now)<b>${B.legs["2018-now"].win_pct}%</b></div><div class="kpi">Teasers per week<b>${B.teasers_per_week}</b></div>
+    <div class="kpi">Live tracker<b>${TT.wins ?? 0}-${TT.losses ?? 0} · ${sg(TT.units_pl ?? 0, 2)}u</b></div></div>`; }
+  h += `</div>`;
+  h += `<div class="card"><b>Suggested teasers this week</b>`;
+  if (!pairs.length) h += `<p class="mute">${ready.length === 1 ? "One qualifying leg so far — waiting for a second." : "No qualifying pair right now."} Lines move, so check again near kickoff (↻ Refresh odds).</p>`;
+  for (const pr of pairs) h += teaserRow(pr, R.price, u);
+  if (three.length) h += `<p class="note" style="margin-top:8px">Optional 3-team (${am(R.price3)}): higher payout, more variance.</p>` + teaserRow(three[0], R.price3, u);
+  h += `</div>`;
+  h += `<div class="card tw"><b>All teaser-eligible lines this week</b><table><thead><tr><th>Leg</th><th>Game</th><th>Best book</th><th class="num">Model edge</th><th class="num">Total</th><th class="num">Hist. leg win</th><th>Status</th><th>Other books</th></tr></thead><tbody>` +
+    (legs.length ? legs.sort((a, b) => (b.qualified - a.qualified) || (b.gap - a.gap)).map(l => `<tr class="${l.qualified && l.confirmed && !l.started ? "" : "dim"}"><td><b>${tLab(l)}</b> <span class="badge">${l.kind === "dog" ? "dog" : "fav"}</span></td>
+      <td>${l.side === "home" ? l.opp + " @ " + l.team : l.team + " @ " + l.opp} <span class="mute">${new Date(l.kickoff).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</span></td><td>${esc(l.book)}</td>
+      <td class="num ${cls(l.gap)}">${sg(l.gap)}</td><td class="num">${l.total ?? "—"}</td><td class="num">${l.qualified && legRate(l.gap) ? legRate(l.gap) + "%" : "—"}</td>
+      <td>${l.started ? '<span class="badge bx">Started</span>' : !l.qualified ? `<span class="mute">${esc(l.why)}</span>` : !l.confirmed ? `<button class="sm" onclick="goGame('${l.game_id}')">Confirm QB</button>` : '<span class="pos">Qualified</span>'}</td>
+      <td class="note">${l.books.slice(0, 6).map(([b, p]) => esc(b) + " " + sg(p)).join(" · ")}</td></tr>`).join("") : `<tr><td colspan="8" class="mute">No lines in the teaser ranges this week.</td></tr>`) + `</tbody></table></div>`;
+  if (B && B.teasers) {
+    h += `<div class="card tw"><b>Backtest by period (out-of-sample, closing lines, best edges paired each week)</b><table><thead><tr><th>Period</th><th class="num">Teasers</th><th class="num">W-L-P</th><th class="num">Units</th><th class="num">ROI −120</th><th class="num">ROI −130</th><th class="num">Legs</th><th class="num">Legs won</th></tr></thead><tbody>` +
+      Object.entries(B.teasers).map(([k, v]) => `<tr><td>${k}</td><td class="num">${v.teasers}</td><td class="num">${v.wins}-${v.losses}-${v.pushes}</td><td class="num ${cls(v.units_pl)}">${sg(v.units_pl, 2)}</td><td class="num ${cls(v.roi_pct)}">${sg(v.roi_pct)}%</td><td class="num ${cls(v.roi_at_130_pct)}">${sg(v.roi_at_130_pct)}%</td><td class="num">${(B.legs[k] || {}).legs ?? "—"}</td><td class="num">${(B.legs[k] || {}).win_pct ?? "—"}%</td></tr>`).join("") + `</tbody></table>
+      <p class="note">Legs won by model edge (2018–now): ${(B.legs_by_edge || []).map(r => `${r.edge} pts: ${r.win_pct}% (${r.legs})`).join(" · ")}. Dogs ${B.legs["2018-now dogs"]?.win_pct}% (${B.legs["2018-now dogs"]?.legs}) · favorites ${B.legs["2018-now favorites"]?.win_pct}% (${B.legs["2018-now favorites"]?.legs}).</p></div>`;
+  }
+  if (TT.recent_pairs && TT.recent_pairs.length) h += `<div class="card tw"><b>Teaser tracker (every suggested teaser, graded automatically)</b><table><thead><tr><th>Suggested</th><th>Legs</th><th class="num">Price</th><th>Result</th><th class="num">Units</th></tr></thead><tbody>` +
+    TT.recent_pairs.map(p => `<tr><td>${new Date(p.t).toLocaleDateString()}</td><td>${p.legs.map(l => tLab(l)).join(" + ")}</td><td class="num">${am(p.price)}</td><td>${p.result ? (p.result.res === 1 ? '<span class="pos">Win</span>' : p.result.res === -1 ? '<span class="neg">Loss</span>' : "Push") : '<span class="mute">Pending</span>'}</td><td class="num ${p.result ? cls(p.result.pl) : ""}">${p.result ? sg(p.result.pl, 2) : ""}</td></tr>`).join("") + `</tbody></table></div>`;
+  $("#t-teasers").innerHTML = h;
+}
+function teaserKey(legs) { return legs.map(l => l.game_id + ":" + l.side).sort().join("+"); }
+function teaserRow(pr, price, u) {
+  const key = teaserKey(pr), saved = Object.values(S.bets).find(b => !b.deleted && b.market === "teaser" && b.tkey === key);
+  const win = (dec(price) - 1) * S.settings.unit * tRules().units;
+  return `<div class="row" style="align-items:center;border-top:1px solid var(--line);padding:8px 0;gap:12px"><span class="badge" style="background:#7c3aed;color:#fff">${pr.length}-team ${am(price)}</span>
+    <b>${pr.map(l => tLab(l) + ` <span class="mute">(${esc(l.book)}, edge ${sg(l.gap)})</span>`).join(" &nbsp;+&nbsp; ")}</b>
+    <span class="mute">risk $${(S.settings.unit * tRules().units).toFixed(0)} to win $${win.toFixed(2)}</span>
+    ${saved ? `<span class="mute">${saved.skipped ? "Skipped" : "Saved ✓"}</span>` : `<button class="sm pri" onclick='saveTeaser(${JSON.stringify(pr.map(l => ({ game_id: l.game_id, side: l.side, team: l.team, opp: l.opp, point: l.point, teased: l.teased, book: l.book, gap: l.gap })))},${price})'>Save teaser</button>
+    <select class="sm" style="width:72px;font-size:12px" onchange='if(this.value)saveTeaser(${JSON.stringify(pr.map(l => ({ game_id: l.game_id, side: l.side, team: l.team, opp: l.opp, point: l.point, teased: l.teased, book: l.book, gap: l.gap })))},${price},this.value)'><option value="">Skip…</option>${SKIP_REASONS.map(r => `<option>${r}</option>`).join("")}</select>`}</div>`;
+}
+function saveTeaser(legs, price, skipReason) {
+  const g0 = D.games.find(g => g.game_id === legs[0].game_id), id = uid();
+  S.bets[id] = { id, market: "teaser", side: legs.length + "-team", tkey: teaserKey(legs), legs, game_id: legs[0].game_id, season: g0.season, week: g0.week, kickoff: g0.kickoff_utc,
+    home: legs.map(l => l.team).join("/"), away: "", modes: ["teaser"], point: tRules().points, price, book: legs.map(l => l.book).filter((v, i, a) => a.indexOf(v) === i).join(" / "),
+    units: tRules().units, unit$: S.settings.unit, gap: Math.min(...legs.map(l => l.gap)), ev: null, created: Date.now(), updatedAt: Date.now(), skipped: !!skipReason, reason: skipReason || null };
+  save(); render(); toast(skipReason ? "Teaser logged as skipped" : "Teaser saved to log");
 }
 function goGame(id) { TAB = "games"; render(); setTimeout(() => document.getElementById("g-" + id)?.scrollIntoView({ behavior: "smooth" }), 50); }
 
@@ -381,6 +465,14 @@ function saveBet(gid, market, side, skipReason) {
   save(); render(); toast(skipReason ? "Logged as skipped" : "Bet saved to log");
 }
 function grade(b) {
+  if (b.market === "teaser") {
+    const rs = b.legs.map(l => (D.results || []).find(x => x.game_id === l.game_id));
+    if (rs.some(r => !r)) return null;
+    const lr = b.legs.map((l, i) => { const r = rs[i], m = (r.home_score - r.away_score) * (l.side === "home" ? 1 : -1), v = m + l.point + (b.point || 6); return v > 0 ? 1 : v === 0 ? 0.5 : 0; });
+    let res, pl;
+    if (lr.includes(0)) { res = -1; pl = -b.units; } else if (lr.filter(x => x === 1).length < 2) { res = 0; pl = 0; } else { res = 1; pl = b.units * (dec(b.price) - 1); }
+    return { res, pl, clv: null, clvTxt: "—", score: b.legs.map((l, i) => `${l.team} ${lr[i] === 1 ? "✓" : lr[i] === 0 ? "✗" : "push"}`).join(", "), close: null };
+  }
   const r = (D.results || []).find(x => x.game_id === b.game_id);
   if (!r) return null;
   const m = r.home_score - r.away_score, tot = r.home_score + r.away_score;
@@ -416,8 +508,8 @@ function rLog() {
   h += `<div class="card tw"><div class="row" style="justify-content:space-between"><b>Bets</b><button class="sm" onclick="exportCSV()">Export CSV</button></div><table><thead><tr><th>Wk</th><th>Game</th><th>Pick</th><th class="num">Price</th><th>Book</th><th class="num">Units</th><th>Modes</th><th class="num">Gap</th><th class="num">EV</th><th>Result</th><th class="num">P/L</th><th class="num">Close</th><th class="num">CLV</th><th></th></tr></thead><tbody>`;
   for (const { b, gr } of graded) {
     const g = { home: b.home, away: b.away };
-    h += `<tr><td>${b.season % 100}-${b.week}</td><td>${b.away} @ ${b.home}</td>
-      <td>${b.market === "ml" ? "" : `<input type="number" step="0.5" value="${b.point}" onchange="editBet('${b.id}','point',this.value)" title="Edit if you got a different number">`} ${esc(pickLabel(g, { ...b, point: b.point }))}</td>
+    h += `<tr><td>${b.season % 100}-${b.week}</td><td>${b.market === "teaser" ? "—" : b.away + " @ " + b.home}</td>
+      <td>${b.market === "ml" || b.market === "teaser" ? "" : `<input type="number" step="0.5" value="${b.point}" onchange="editBet('${b.id}','point',this.value)" title="Edit if you got a different number">`} ${esc(pickLabel(g, { ...b, point: b.point }))}</td>
       <td class="num"><input type="number" value="${b.price}" onchange="editBet('${b.id}','price',this.value)"></td><td><input value="${esc(b.book)}" style="width:110px" onchange="editBet('${b.id}','book',this.value)"></td>
       <td class="num"><input type="number" step="0.5" value="${b.units}" onchange="editBet('${b.id}','units',this.value)"></td><td>${b.modes.join(" + ")}</td>
       <td class="num">${b.gap == null ? "—" : sg(b.gap)}</td><td class="num">${pct(b.ev)}</td>
@@ -512,6 +604,12 @@ function rSettings() {
     ${row("spread", "Spread")}${row("total", "Total")}${row("ml", "Moneyline")}</tbody></table></div>
     <p class="note">A side is a 1u play if either leg qualifies; 1.5u if both do (when ticked) or anchored EV clears the 1.5u bar. Leave a box blank for "no limit". These change the site only — Discord alerts and the tracker use the defaults in scripts/nflmodel.py (DEFAULT_RULES).</p>
     <div style="margin-top:8px">Unit size $ <input type="number" value="${S.settings.unit}" onchange="S.settings.unit=+this.value;S.settings.ts=Date.now();save();toast('Saved')"> <button class="sm" onclick="S.settings.rules=null;S.settings.ts=Date.now();save();render()">Reset to rule set ${esc(D.rules.name)}</button></div></div>`;
+  const TR = tRules(), tin = (k, v, step = 0.5) => `<input type="number" step="${step}" value="${v}" onchange="setTeaser('${k}',this.value)">`;
+  h += `<div class="card"><b>Teaser rules</b><table><tbody>
+    <tr><td>Total at or under</td><td>${tin("total_max", TR.total_max)}</td><td>Model edge at least (pts)</td><td>${tin("edge_min", TR.edge_min)}</td></tr>
+    <tr><td>2-team price</td><td>${tin("price", TR.price, 5)}</td><td>3-team price</td><td>${tin("price3", TR.price3, 5)}</td></tr>
+    <tr><td>Units risked per teaser</td><td>${tin("units", TR.units)}</td><td colspan="2" class="note">Leg ranges are fixed at favorites ${TR.fav_range.join("–")} and underdogs +${TR.dog_range.join("–")} (the Wong ranges).</td></tr></tbody></table>
+    <p class="note">Default: total ≤ 51, edge ≥ 1.0 (backtest 2018–now: 61-29, +24.3%). Tighter (edge ≥ 2.0) did better per bet but gives about half as many teasers. Alerts use the defaults. <button class="sm" onclick="S.settings.teaser=null;S.settings.ts=Date.now();save();render()">Reset</button></p></div>`;
   h += `<div class="card"><b>Books to shop</b><p class="note">Untick books you don't have an account with. Best price is picked only from ticked books.</p>${Object.keys(books).length ? Object.entries(books).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<label style="margin-right:12px;display:inline-block"><input type="checkbox" ${S.settings.excluded.includes(k) ? "" : "checked"} onchange="toggleBook('${k}',this.checked)"> ${esc(n)}</label>`).join("") : '<span class="mute">No book prices yet (they appear after the first Odds API pull).</span>'}</div>`;
   const guess = location.hostname.endsWith("github.io") ? location.hostname.split(".")[0] + "/" + location.pathname.split("/").filter(Boolean)[0] : "";
   h += `<div class="card"><b>Refresh odds now</b><p class="note">The ↻ button runs the workflow immediately (6 credits) so you can check prices right before you bet. It needs a fine-grained token with this repository selected and <b>Actions: Read and write</b>. You can use the same token as sync if you add that permission.</p>
@@ -528,6 +626,7 @@ function setRule(path, v) {
   o[last] = typeof v === "boolean" ? v : (v === "" ? null : (isPct ? +v / 100 : +v));
   S.settings.rules = R; S.settings.ts = Date.now(); save(); toast("Saved"); render();
 }
+function setTeaser(k, v) { S.settings.teaser = { ...(S.settings.teaser || {}), [k]: +v }; S.settings.ts = Date.now(); save(); toast("Saved"); }
 function toggleBook(k, on) { const e = new Set(S.settings.excluded); on ? e.delete(k) : e.add(k); S.settings.excluded = [...e]; S.settings.ts = Date.now(); save(); }
 
 /* ============================ refresh odds (workflow_dispatch) ============================ */
