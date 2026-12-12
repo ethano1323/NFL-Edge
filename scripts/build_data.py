@@ -241,6 +241,58 @@ def evaluate(game: dict, mpmf, tpmf, fits, rules, us_only=True) -> list:
     return [c for _, c in best.values()]
 
 
+def evaluate_teaser_legs(game: dict, rules=M.TEASER_RULES, excluded=()) -> list:
+    """Wong-eligible legs at each US book, filtered by model edge and total (mirrors teaserLegs() in index.html)."""
+    msum = game["market"]
+    cons = msum.get("us") or msum.get("sharp") or {}
+    total = cons.get("total") if cons else None
+    pm = game["pure"]["margin"]
+    out = []
+    for side in ("home", "away"):
+        mu = pm if side == "home" else -pm
+        books = [o for o in game["offers"] if o["region"] == "us" and o["market"] == "spread" and o["side"] == side
+                 and o["key"] not in excluded]
+        elig = []
+        for o in books:
+            ok, kind = M.teaser_leg_ok(o["point"], total, mu + o["point"], {**rules, "edge_min": -99, "total_max": 999})
+            if kind and ok:
+                elig.append(o)
+        if not elig:
+            continue
+        best = max(elig, key=lambda o: o["point"])           # most points (e.g. +2.5 over +1.5, -7.5 over -8.5)
+        gap = mu + best["point"]
+        ok, kind = M.teaser_leg_ok(best["point"], total, gap, rules)
+        team = game["home"] if side == "home" else game["away"]
+        why = None
+        if not ok:
+            why = (f"total {total:g} > {rules['total_max']:g}" if total is not None and total > rules["total_max"]
+                   else f"model edge {gap:+.1f} < {rules['edge_min']:g}")
+        out.append({"game_id": game["game_id"], "side": side, "team": team,
+                    "opp": game["away"] if side == "home" else game["home"], "point": best["point"],
+                    "teased": best["point"] + rules["points"], "book": best["book"], "kind": kind, "gap": r4(gap),
+                    "total": total, "qualified": bool(ok), "why_not": why, "kickoff": game["kickoff_utc"],
+                    "books": sorted({(o["book"], o["point"]) for o in elig}, key=lambda x: -x[1])})
+    return out
+
+
+def week_teasers(games_out: list, now: datetime, rules=M.TEASER_RULES) -> dict:
+    """Qualified legs from games not started with both QBs confirmed -> disjoint 2-team pairs (+ optional 3-team)."""
+    legs = []
+    for g in games_out:
+        if datetime.fromisoformat(g["kickoff_utc"].replace("Z", "+00:00")) <= now:
+            continue
+        if not (g["qb"]["home"]["confirmed"] and g["qb"]["away"]["confirmed"]):
+            continue
+        legs += [lg for lg in g.get("teaser_legs", []) if lg["qualified"]]
+    pairs = M.pair_teasers(legs, 2)
+    three = M.pair_teasers(legs, 3)[:1]
+    return {"legs": sorted(legs, key=lambda x: -x["gap"]), "pairs": pairs, "three": three}
+
+
+def teaser_label(lg):
+    return f"{lg['team']} {lg['point']:+g} → {lg['teased']:+g}"
+
+
 def pick_label(game, p):
     if p["market"] == "total":
         return f"{p['side'].title()} {p['point']:g}"
@@ -277,7 +329,7 @@ def fmt_price(x):
     return f"{int(x):+d}"
 
 
-def send_alerts(games: list, state: dict) -> tuple[int, dict]:
+def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[int, dict]:
     hook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     modes = set((os.environ.get("ALERT_MODES") or "pure,anchored").replace(" ", "").split(","))
     min_units = float(os.environ.get("ALERT_MIN_UNITS", "1") or 1)
@@ -316,6 +368,15 @@ def send_alerts(games: list, state: dict) -> tuple[int, dict]:
             lines.append(f"{icon} · **{pick_label(g, top)} ({fmt_price(top['price'])}) @ {top['book']}** · "
                          f"{g['away']} @ {g['home']}, {kick}\n   Model {model_line(g)} / {g['pure']['total']:.1f}"
                          f"{gap} · EV {(top['ev'] if 'pure' in top['modes'] else top['cal_ev'])*100:+.1f}%{cal} · {modes_txt}{warn}")
+    for pr in (teasers or {}).get("pairs", []):
+        k = "teaser|" + "+".join(sorted(f"{lg['game_id']}:{lg['side']}" for lg in pr))
+        sig = {"points": [lg["point"] for lg in pr]}
+        if state.get(k) == sig:
+            new_state[k] = sig
+            continue
+        new_state[k] = sig
+        legs_txt = " + ".join(f"**{teaser_label(lg)}** (@ {lg['book']}, edge {lg['gap']:+.1f})" for lg in pr)
+        lines.append(f"🟣 **TEASER 6-pt 2-team ({M.TEASER_RULES['price']:+d})** · {legs_txt}")
     if not hook:
         return 0, new_state
     msgs = []
@@ -449,6 +510,65 @@ def update_tracker(log: dict, games_out: list, results: dict, now: datetime) -> 
                 clv = (cl["total_line"] - b["point"]) if e["side"] == "over" else (b["point"] - cl["total_line"])
             e["result"][which] = {"res": res, "pl": round(pl, 3), "clv": None if clv is None else round(clv, 2)}
     return log
+
+
+def update_teaser_tracker(log: dict, games_out: list, teasers: dict, results: dict, now: datetime, wk, season) -> dict:
+    """Legs: graded at the teased line (first/last seen). Teasers: the suggested 2-team pairs, frozen once a leg kicks off."""
+    pts = M.TEASER_RULES["points"]
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    T = log.setdefault("_teasers", {"legs": {}, "pairs": {}})
+    for g in games_out:
+        if datetime.fromisoformat(g["kickoff_utc"].replace("Z", "+00:00")) <= now:
+            continue
+        for lg in g.get("teaser_legs", []):
+            if not lg["qualified"]:
+                continue
+            k = f"{lg['game_id']}:{lg['side']}"
+            e = T["legs"].setdefault(k, {**{x: lg[x] for x in ("game_id", "side", "team", "opp", "kind", "kickoff")},
+                                         "season": season, "week": wk, "first": {"t": stamp, "point": lg["point"], "gap": lg["gap"], "book": lg["book"]}})
+            e["last"] = {"t": stamp, "point": lg["point"], "gap": lg["gap"], "book": lg["book"]}
+    # pairs for this week: keep frozen ones, replace the rest with the current suggestion
+    wkey = f"{season}-{wk}"
+    cur = T["pairs"].get(wkey, [])
+    started = lambda gid: any(gg["game_id"] == gid and datetime.fromisoformat(gg["kickoff_utc"].replace("Z", "+00:00")) <= now for gg in games_out) or gid in results  # noqa: E731
+    frozen = [p for p in cur if any(started(lg["game_id"]) for lg in p["legs"])]
+    taken = {lg["game_id"] for p in frozen for lg in p["legs"]}
+    fresh = [{"legs": [{x: lg[x] for x in ("game_id", "side", "team", "opp", "point", "teased", "book", "gap", "kind")} for lg in pr],
+              "t": stamp, "price": M.TEASER_RULES["price"]}
+             for pr in teasers.get("pairs", []) if not ({lg["game_id"] for lg in pr} & taken)]
+    T["pairs"][wkey] = frozen + fresh
+    # grading
+    for k, e in T["legs"].items():
+        if "result" in e or e["game_id"] not in results:
+            continue
+        r = results[e["game_id"]]
+        m = (r["home_score"] - r["away_score"]) * (1 if e["side"] == "home" else -1)
+        e["result"] = {w: M.grade_teaser_leg(m, (e.get(w) or e["first"])["point"], pts) for w in ("first", "last")}
+    for wkey, plist in T["pairs"].items():
+        for p in plist:
+            if "result" in p or not all(lg["game_id"] in results for lg in p["legs"]):
+                continue
+            lr = []
+            for lg in p["legs"]:
+                r = results[lg["game_id"]]
+                m = (r["home_score"] - r["away_score"]) * (1 if lg["side"] == "home" else -1)
+                lr.append(M.grade_teaser_leg(m, lg["point"], pts))
+            res, pl = M.grade_teaser(lr, p["price"], M.TEASER_RULES["units"])
+            p["result"] = {"res": res, "pl": round(pl, 3), "legs": lr}
+    return log
+
+
+def teaser_tracker_view(log: dict) -> dict:
+    T = log.get("_teasers", {"legs": {}, "pairs": {}})
+    legs = [e for e in T["legs"].values() if "result" in e]
+    pairs = [p for plist in T["pairs"].values() for p in plist]
+    done = [p for p in pairs if "result" in p]
+    lw = [e["result"]["last"] for e in legs]
+    return {"legs_graded": len(legs), "leg_win_pct": round(100 * sum(1 for x in lw if x == 1) / max(1, sum(1 for x in lw if x != 0.5)), 1) if legs else None,
+            "teasers_graded": len(done), "wins": sum(p["result"]["res"] == 1 for p in done), "losses": sum(p["result"]["res"] == -1 for p in done),
+            "units_pl": round(sum(p["result"]["pl"] for p in done), 2),
+            "recent_pairs": sorted(pairs, key=lambda p: p["t"], reverse=True)[:60],
+            "recent_legs": sorted(T["legs"].values(), key=lambda e: e["kickoff"], reverse=True)[:120]}
 
 
 def tracker_summary(log: dict) -> dict:
@@ -681,6 +801,7 @@ def main():
             "nflverse_line": {"spread_line": r4(g["spread_line"]), "total_line": r4(g["total_line"])},
         }
         game["plays"] = evaluate(game, mpmf, tpmf, fits, rules)
+        game["teaser_legs"] = evaluate_teaser_legs(game)
         inj_list = []
         if inj_w is not None:
             for team in (a, h):
@@ -693,8 +814,9 @@ def main():
     # ---- alerts ----
     state = jload(os.path.join(DATA, "alerts_state.json"), {})
     n_alerts = 0
+    teasers = week_teasers(gm_out, now)
     if gm_out and (pull or os.environ.get("ALERT_ALWAYS") == "1"):
-        n_alerts, state = send_alerts(gm_out, state)
+        n_alerts, state = send_alerts(gm_out, state, teasers)
         jdump(os.path.join(DATA, "alerts_state.json"), state)
     keep = {g["game_id"] for g in gm_out} | {k for k in hist if k.startswith(str(season))}
     hist = {k: v for k, v in hist.items() if k in keep}
@@ -714,8 +836,9 @@ def main():
     # ---- automatic play tracker ----
     tracker = jload(os.path.join(DATA, "plays_log.json"), {})
     tracker = update_tracker(tracker, gm_out, {r["game_id"]: r for r in results}, now)
+    tracker = update_teaser_tracker(tracker, gm_out, teasers, {r["game_id"]: r for r in results}, now, wk, season)
     jdump(os.path.join(DATA, "plays_log.json"), tracker)
-    recent = sorted(tracker.values(), key=lambda e: e["kickoff"], reverse=True)[:400]
+    recent = sorted([e for k, e in tracker.items() if not k.startswith("_")], key=lambda e: e["kickoff"], reverse=True)[:400]
 
     out = {
         "meta": {"built": M.utcnow(), "season": season, "week": wk,
@@ -728,7 +851,10 @@ def main():
         "coef": {"margin": fits["margin"], "total": fits["total"], "anchor": fits["anchor"]},
         "pmf": {k: fits["pmf"][k] for k in ("spread_grid", "margin_values", "total_grid", "total_values", "margin", "total")},
         "teams": team_rows, "games": gm_out, "results": results,
-        "tracker": {"summary": tracker_summary(tracker), "recent": recent},
+        "tracker": {"summary": tracker_summary({k: v for k, v in tracker.items() if not k.startswith("_")}), "recent": recent,
+                    "teasers": teaser_tracker_view(tracker)},
+        "teaser_rules": M.TEASER_RULES, "teaser_leg_rates": fits.get("teaser_leg_rates", {}),
+        "teasers_now": teasers,
     }
     jdump(os.path.join(DATA, "data.json"), out)
     print(f"Wrote data.json: {len(gm_out)} games, {sum(len(g['plays']) for g in gm_out)} plays, {n_alerts} alerts, "

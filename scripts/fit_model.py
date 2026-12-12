@@ -153,6 +153,72 @@ def simulate(P, mpmf, tpmf, rules):
     return pd.DataFrame(bets)
 
 
+def teaser_backtest(P: pd.DataFrame, rules=M.TEASER_RULES) -> dict:
+    """Out-of-sample teaser backtest at closing (consensus) lines: legs, then disjoint 2-team pairs per week."""
+    legs = []
+    for _, g in P[P["result"].notna() & P["spread_line"].notna()].iterrows():
+        for side in ("home", "away"):
+            point = -g["spread_line"] if side == "home" else g["spread_line"]
+            mu = g["pred_margin"] if side == "home" else -g["pred_margin"]
+            ok, kind = M.teaser_leg_ok(point, g["total_line"], mu + point, rules)
+            if not ok:
+                continue
+            margin = g["result"] if side == "home" else -g["result"]
+            legs.append({"season": int(g["season"]), "week": int(g["week"]), "game_id": g["game_id"], "side": side,
+                         "kind": kind, "gap": float(mu + point), "point": float(point),
+                         "win": M.grade_teaser_leg(margin, point, rules["points"])})
+    L = pd.DataFrame(legs)
+    out = {"rules": rules, "legs": {}, "teasers": {}}
+    if not len(L):
+        return out
+    periods = {"2015-17": (2015, 2017), "2018-21": (2018, 2021), "2022-25": (2022, 2025),
+               f"{int(L.season.max())} to date": (int(L.season.max()), int(L.season.max())), "2018-now": (2018, 3000)}
+
+    def leg_stats(d):
+        n = len(d)
+        if not n:
+            return {"legs": 0}
+        w = float(d["win"].mean())
+        return {"legs": n, "win_pct": round(w * 100, 1), "per_week": None,
+                "roi2_at_120_pct": round((w ** 2 * M.am_to_dec(-120) - 1) * 100, 1),
+                "roi2_at_130_pct": round((w ** 2 * M.am_to_dec(-130) - 1) * 100, 1),
+                "z_vs_breakeven": round((w - (1 / M.am_to_dec(rules["price"])) ** 0.5) / np.sqrt(w * (1 - w) / n), 2) if 0 < w < 1 else None}
+    for k, (a, b) in periods.items():
+        d = L[L.season.between(a, b)]
+        out["legs"][k] = leg_stats(d)
+        out["legs"][k + " dogs"] = leg_stats(d[d.kind == "dog"])
+        out["legs"][k + " favorites"] = leg_stats(d[d.kind == "fav"])
+    rec = L[L.season >= 2018]
+    out["legs_by_edge"] = []
+    for lo, hi in ((rules["edge_min"], 2.5), (2.5, 4.0), (4.0, 99)):
+        d = rec[(rec.gap >= lo) & (rec.gap < hi)]
+        out["legs_by_edge"].append({"edge": f"{lo:g}-{hi:g}" if hi < 99 else f"{lo:g}+", **leg_stats(d)})
+    # actual strategy: disjoint 2-team pairs each week, best edges first
+    tz = []
+    for (s, w), d in L.groupby(["season", "week"]):
+        for pr in M.pair_teasers(d.to_dict("records"), 2):
+            res, pl = M.grade_teaser([x["win"] for x in pr], rules["price"], rules["units"])
+            res130, pl130 = M.grade_teaser([x["win"] for x in pr], -130, rules["units"])
+            tz.append({"season": s, "week": w, "res": res, "pl": pl, "pl130": pl130})
+    T = pd.DataFrame(tz)
+    nweeks = P[P["season"] >= 2018].groupby(["season", "week"]).ngroups
+    for k, (a, b) in periods.items():
+        d = T[T.season.between(a, b)] if len(T) else T
+        if not len(d):
+            out["teasers"][k] = {"teasers": 0}
+            continue
+        out["teasers"][k] = {"teasers": int(len(d)), "wins": int((d.res == 1).sum()), "losses": int((d.res == -1).sum()),
+                             "pushes": int((d.res == 0).sum()), "units_pl": round(float(d.pl.sum()), 2),
+                             "roi_pct": round(float(d.pl.sum() / (len(d) * rules["units"])) * 100, 1),
+                             "roi_at_130_pct": round(float(d.pl130.sum() / (len(d) * rules["units"])) * 100, 1)}
+    out["teasers_per_week"] = round(len(T[T.season >= 2018]) / max(nweeks, 1), 2) if len(T) else 0
+    out["legs_per_week"] = round(len(rec) / max(nweeks, 1), 2)
+    out["teasers_by_season"] = [{"season": int(s), "teasers": int(len(d)), "wins": int((d.res == 1).sum()),
+                                 "losses": int((d.res == -1).sum()), "units_pl": round(float(d.pl.sum()), 2)}
+                                for s, d in T.groupby("season")] if len(T) else []
+    return out
+
+
 def summarize(b):
     if b is None or not len(b):
         return {"bets": 0}
@@ -325,6 +391,7 @@ def main():
         "tuning": sorted(tune_log, key=lambda x: x["score"])[:12],
         "v1": {k: v1.get(k) for k in ("pure", "anchored", "accuracy")} if v1 else {},
         "selected": {"margin": mfeat, "total": tfeat},
+        "teasers": teaser_backtest(P[P["season"] >= 2015]),
     }
 
     # ---------- 6. final fit ----------
@@ -347,6 +414,7 @@ def main():
         "margin": {"features": mfeat, "beta": [float(x) for x in bm]},
         "total": {"features": tfeat, "beta": [float(x) for x in bt]},
         "anchor": {"w_margin": wm, "w_total": wt},
+        "teaser_leg_rates": {r["edge"]: r.get("win_pct") for r in backtest["teasers"].get("legs_by_edge", [])},
         "resid_sd": {"margin": rmse(h.result - h.pred_margin), "total": rmse(h.total - h.pred_total)},
         "pmf": {"spread_grid": M.SPREAD_GRID.tolist(), "margin_values": [int(M.MARGIN_VALUES[0]), int(M.MARGIN_VALUES[-1])],
                 "total_grid": M.TOTAL_GRID.tolist(), "total_values": [int(M.TOTAL_VALUES[0]), int(M.TOTAL_VALUES[-1])],
@@ -358,7 +426,8 @@ def main():
     with open(os.path.join(ROOT, "data", "backtest.json"), "w") as f:
         json.dump(backtest, f, indent=1, default=float)
     print(json.dumps({"params": params, "selected": backtest["selected"], "acc": backtest["accuracy_mean"],
-                      "rules": {k: backtest["rules_result"][k] for k in ("all", "chosen_2018_21", "check_2022_25", "per_week", "by_market", "by_modes")}},
+                      "rules": {k: backtest["rules_result"][k] for k in ("all", "chosen_2018_21", "check_2022_25", "per_week", "by_market", "by_modes")},
+                      "teasers": backtest["teasers"]},
                      indent=1, default=float))
     print(f"Done in {time.time()-t0:.0f}s")
 

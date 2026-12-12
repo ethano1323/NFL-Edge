@@ -717,6 +717,69 @@ def side_tier(market, gap_p, ev_p, cal, ev_a, sgap_p=None, rules=DEFAULT_RULES):
     return t, modes
 
 
+# --------------------------------------------------------------------------------------
+# Model-filtered 6-point teasers (Wong legs + model agreement)
+# --------------------------------------------------------------------------------------
+TEASER_RULES = {
+    "points": 6.0,
+    "fav_range": [7.5, 8.5],     # favorite lines teased through 7 and 3 (-7.5..-8.5 -> -1.5..-2.5)
+    "dog_range": [1.5, 2.5],     # underdog lines teased through 3 and 7 (+1.5..+2.5 -> +7.5..+8.5)
+    "total_max": 51.0,           # only games with a total at or under this
+    "edge_min": 1.0,             # pure-model margin must beat the line by at least this
+    "price": -120,               # 2-team price (DraftKings / FanDuel)
+    "price3": 160,               # 3-team price
+    "units": 1.0,                # risk per teaser
+}
+
+
+def teaser_leg_ok(point: float, total, gap, rules=TEASER_RULES) -> tuple[bool, str | None]:
+    """point = the team's handicap at a book (-7.5 = favored by 7.5). gap = model edge vs that line."""
+    fav_by = -point
+    if rules["fav_range"][0] <= fav_by <= rules["fav_range"][1]:
+        kind = "fav"
+    elif rules["dog_range"][0] <= point <= rules["dog_range"][1]:
+        kind = "dog"
+    else:
+        return False, None
+    if total is None or (isinstance(total, float) and np.isnan(total)) or total > rules["total_max"]:
+        return False, kind
+    if gap is None or gap < rules["edge_min"]:
+        return False, kind
+    return True, kind
+
+
+def pair_teasers(legs: list, size: int = 2) -> list:
+    """Disjoint teasers from the best legs (highest edge first), never two legs from one game."""
+    legs = sorted(legs, key=lambda x: -x["gap"])
+    out, used = [], set()
+    cur = []
+    for lg in legs:
+        if lg["game_id"] in used or any(lg["game_id"] == c["game_id"] for c in cur):
+            continue
+        cur.append(lg)
+        if len(cur) == size:
+            out.append(cur)
+            used |= {c["game_id"] for c in cur}
+            cur = []
+    return out
+
+
+def grade_teaser_leg(margin_side: float, point: float, pts: float = 6.0) -> float:
+    """1 win, 0.5 push, 0 loss for one leg at the teased line."""
+    v = margin_side + point + pts
+    return 1.0 if v > 0 else (0.5 if v == 0 else 0.0)
+
+
+def grade_teaser(leg_results: list, price: float, units: float = 1.0) -> tuple[int, float]:
+    """Any loss = loss; pushes drop out; fewer than 2 live legs = push (most US books)."""
+    if any(r == 0.0 for r in leg_results):
+        return -1, -units
+    live = [r for r in leg_results if r == 1.0]
+    if len(live) < 2:
+        return 0, 0.0
+    return 1, units * (am_to_dec(price) - 1)
+
+
 def utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
