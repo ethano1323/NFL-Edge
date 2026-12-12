@@ -32,16 +32,18 @@ details summary{cursor:pointer;color:var(--blue);margin:6px 0}.note{font-size:12
   <span class="seg" id="modeSeg"><button data-m="pure">Pure model</button><button data-m="anchored">Market-anchored</button><button data-m="both">Both</button></span>
   <span class="meta" id="metaTxt"></span>
   <span class="meta" id="syncTxt"></span>
+  <button class="sm" id="refreshBtn" onclick="refreshOdds()" title="Runs the workflow now and pulls fresh odds (6 credits). Needs a token in Settings.">↻ Refresh odds</button>
 </header>
 <nav id="tabs">
   <button data-t="plays">Plays</button><button data-t="games">Games &amp; QBs</button><button data-t="teams">Team EPA</button>
-  <button data-t="log">Bet log</button><button data-t="model">Model &amp; backtest</button><button data-t="settings">Settings</button>
+  <button data-t="log">Bet log</button><button data-t="tracker">Play tracker</button><button data-t="model">Model &amp; backtest</button><button data-t="settings">Settings</button>
 </nav>
 <main>
   <section id="t-plays"></section>
   <section id="t-games" class="hidden"></section>
   <section id="t-teams" class="hidden"></section>
   <section id="t-log" class="hidden"></section>
+  <section id="t-tracker" class="hidden"></section>
   <section id="t-model" class="hidden"></section>
   <section id="t-settings" class="hidden"></section>
 </main>
@@ -50,12 +52,12 @@ details summary{cursor:pointer;color:var(--blue);margin:6px 0}.note{font-size:12
 "use strict";
 /* ============================ state ============================ */
 const LS = "nfledge_v1";
-const DEF_SETTINGS = { mode: "both", unit: 10, excluded: [], pureML: true, rules: null, ts: 0 };
+const DEF_SETTINGS = { mode: "both", unit: 10, excluded: [], rules: null, ts: 0, repo: "" };
 let S = load();
 let D = null, BT = null, TAB = "plays";
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(LS)) || {}; return { settings: { ...DEF_SETTINGS, ...(s.settings || {}) }, confirms: s.confirms || {}, adj: s.adj || {}, bets: s.bets || {}, sync: s.sync || {} }; }
-  catch (e) { return { settings: { ...DEF_SETTINGS }, confirms: {}, adj: {}, bets: {}, sync: {} }; }
+  try { const s = JSON.parse(localStorage.getItem(LS)) || {}; return { settings: { ...DEF_SETTINGS, ...(s.settings || {}) }, confirms: s.confirms || {}, adj: s.adj || {}, inj: s.inj || {}, bets: s.bets || {}, sync: s.sync || {}, refresh: s.refresh || {} }; }
+  catch (e) { return { settings: { ...DEF_SETTINGS }, confirms: {}, adj: {}, inj: {}, bets: {}, sync: {}, refresh: {} }; }
 }
 function save(skipSync) { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} if (!skipSync) queueSync(); }
 const $ = (s, r = document) => r.querySelector(s);
@@ -67,7 +69,7 @@ const am = x => x == null ? "—" : (x > 0 ? "+" : "") + Math.round(x);
 const cls = x => x > 0 ? "pos" : x < 0 ? "neg" : "";
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 2200); }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-function rules() { return S.settings.rules || D.rules; }
+function rules() { const r = S.settings.rules; return r && r.name === D.rules.name ? r : D.rules; }
 
 /* ============================ betting math (mirrors scripts/nflmodel.py) ============================ */
 function pmfAt(table, grid, mu) {
@@ -92,12 +94,20 @@ function sideProbs(market, side, point, mu, mt) {
 const dec = a => 1 + (a > 0 ? a / 100 : 100 / -a);
 const imp = a => a > 0 ? 100 / (a + 100) : -a / (-a + 100);
 const evOf = (pw, pp, price) => pw * (dec(price) - 1) - (1 - pw - pp);
-function ptsTier(market, gap, R) { const r = R[market]; if (!r.pts || gap == null) return 0; return gap >= r.pts[1] ? 2 : gap >= r.pts[0] ? 1 : 0; }
-function evTier(market, e, R) { const r = R[market].ev; return e >= r[1] ? 2 : e >= r[0] ? 1 : 0; }
-function tierOf(mode, market, gap, e, sgap, R) {
-  if (e <= 0) return 0;
-  if (mode === "pure") { if (market === "ml") return S.settings.pureML ? Math.min(evTier("ml", e, R), ptsTier("spread", sgap, R)) : 0; return ptsTier(market, gap, R); }
-  return Math.max(ptsTier(market, gap, R), evTier(market, e, R));
+// Rule set B (mirrors side_tier() in scripts/nflmodel.py): a side qualifies if the pure leg or the
+// anchored leg does; 1.5u when anchored EV clears its top threshold or both legs qualify.
+function sideTier(market, gapP, evP, cal, evA, sgapP, R) {
+  const r = R[market]; let pure = false;
+  if (r.pure_on && evP != null && evP > 0) {
+    if (market === "ml") pure = evP >= (r.pure_ev ?? 0.05) && sgapP != null && sgapP >= (r.pure_sgap ?? 4);
+    else pure = gapP != null && gapP >= r.pure_gap && (r.pure_gap_max == null || gapP <= r.pure_gap_max);
+    if (pure && r.pure_cal_floor != null && cal != null && cal < r.pure_cal_floor) pure = false;
+  }
+  let at = 0;
+  if (r.anch_on && evA != null && evA > 0) at = evA >= r.anch_ev[1] ? 2 : evA >= r.anch_ev[0] ? 1 : 0;
+  const modes = [...(pure ? ["pure"] : []), ...(at ? ["anchored"] : [])];
+  if (!modes.length) return [0, []];
+  return [(at === 2 || (pure && at && r.both_upgrade !== false)) ? 2 : 1, modes];
 }
 
 /* ============================ per-game computation ============================ */
@@ -117,43 +127,64 @@ function computeGame(g) {
   const bm = Object.fromEntries(coef.margin.features.map((k, i) => [k, coef.margin.beta[i]]));
   const bt = Object.fromEntries(coef.total.features.map((k, i) => [k, coef.total.beta[i + 1]]));
   const qdm = (bm.f_qb_diff || 0) * (fqd - F.f_qb_diff), qdt = (bt.f_qb_sum || 0) * (fqs - F.f_qb_sum);
+  // non-QB injuries: auto-outs from the report, your toggles override
+  const injSet = S.inj[g.game_id] || {};
+  const grp = side => { const d = {}; (g.injuries_model?.[side] || []).forEach(p => { const k = side + "|" + p.name; const out = k in injSet ? injSet[k] : p.auto_out; if (out) d[p.group] = (d[p.group] || 0) + p.share; }); return d; };
+  const ih = grp("home"), ia = grp("away");
+  const sumG = (d, gs) => gs.reduce((s, k) => s + (d[k] || 0), 0);
+  const OFFG = ["ol", "skill"], DEFG = ["front", "db"];
+  const fi = { f_inj_off: sumG(ia, OFFG) - sumG(ih, OFFG), f_inj_def: sumG(ia, DEFG) - sumG(ih, DEFG), f_inj_sum: sumG(ih, OFFG) + sumG(ia, OFFG) };
+  let idm = 0, idt = 0;
+  for (const k of ["f_inj_off", "f_inj_def"]) if (bm[k] != null) idm += bm[k] * (fi[k] - (F[k] || 0));
+  if (bt.f_inj_sum != null) idt += bt.f_inj_sum * (fi.f_inj_sum - (F.f_inj_sum || 0));
   const adj = S.adj[g.game_id] || {};
   const am_ = +(adj.m || 0), at_ = +(adj.t || 0);
-  const pure = { m: g.pure.margin + qdm + am_, t: g.pure.total + qdt + at_ };
+  const pure = { m: g.pure.margin + qdm + idm + am_, t: g.pure.total + qdt + idt + at_ };
   const anchorSrc = g.market.sharp && g.market.sharp.home_spread != null ? "sharp" : "us";
   const anc = g.market[anchorSrc];
   let anch = null;
   if (anc && anc.home_spread != null && anc.total != null) {
     const mm = -anc.home_spread, mt = anc.total;
-    anch = { m: mm + coef.anchor.w_margin * (g.pure.margin - mm) + qdm + am_, t: mt + coef.anchor.w_total * (g.pure.total - mt) + qdt + at_, src: anchorSrc };
+    anch = { m: mm + coef.anchor.w_margin * (g.pure.margin - mm) + qdm + idm + am_, t: mt + coef.anchor.w_total * (g.pure.total - mt) + qdt + idt + at_, src: anchorSrc };
   }
   const cons = g.market.us || anc;
   const R = rules();
   const offers = g.offers.filter(o => o.region === "us" && !S.settings.excluded.includes(o.key));
-  const proj = { pure }; if (anch) proj.anchored = anch;
-  const plays = [], best = {};
-  for (const [mode, P] of Object.entries(proj)) {
-    for (const o of offers) {
-      const [pw, pp] = sideProbs(o.market, o.side, o.point, P.m, P.t);
-      const e = evOf(pw, pp, o.price), k = mode + "|" + o.market + "|" + o.side;
-      if (!best[k] || e > best[k].ev) best[k] = { mode, o, ev: e, p: pw };
-    }
-  }
-  for (const b of Object.values(best)) {
-    const { mode, o, ev: e, p } = b, P = proj[mode];
-    const muSide = o.side === "away" ? -P.m : P.m;
+  const best = {};
+  for (const o of offers) {
+    const [pw, pp] = sideProbs(o.market, o.side, o.point, pure.m, pure.t), evP = evOf(pw, pp, o.price);
+    let evA = null, pA = null, gapA = null;
+    if (anch) { const [a, q] = sideProbs(o.market, o.side, o.point, anch.m, anch.t); evA = evOf(a, q, o.price); pA = a; }
+    const muSide = o.side === "away" ? -pure.m : pure.m;
     let gap = null, sgap = null;
-    if (o.market === "spread") gap = muSide + o.point;
-    else if (o.market === "total") gap = o.side === "over" ? P.t - o.point : o.point - P.t;
+    if (o.market === "spread") { gap = muSide + o.point; if (anch) gapA = (o.side === "away" ? -anch.m : anch.m) + o.point; }
+    else if (o.market === "total") { gap = o.side === "over" ? pure.t - o.point : o.point - pure.t; if (anch) gapA = o.side === "over" ? anch.t - o.point : o.point - anch.t; }
     else if (cons && cons.home_spread != null) sgap = muSide + (o.side === "home" ? cons.home_spread : -cons.home_spread);
-    const t = tierOf(mode, o.market, gap, e, sgap, R);
-    let cal = null;
-    if (anch) { const [a, q] = sideProbs(o.market, o.side, o.point, anch.m, anch.t); cal = evOf(a, q, o.price); }
-    const warn = gap != null && gap > (R.warn[o.market] ?? 99);
-    plays.push({ mode, market: o.market, side: o.side, point: o.point, price: o.price, book: o.book, gap, ev: e, cal, p, tier: t, units: t ? R.units[t - 1] : 0, warn });
+    const [t, modes] = sideTier(o.market, gap, evP, evA, evA, sgap, R);
+    const k = o.market + "|" + o.side, score = [t, evA ?? evP];
+    if (!best[k] || score[0] > best[k].score[0] || (score[0] === best[k].score[0] && score[1] > best[k].score[1]))
+      best[k] = { score, play: { market: o.market, side: o.side, point: o.point, price: o.price, book: o.book, gap, gapA, ev: evP, cal: evA, p: pw, pA,
+        tier: t, units: t ? R.units[t - 1] : 0, modes, warn: gap != null && gap > (R.warn[o.market] ?? 99), move: moveOf(g, o.market, o.side) } };
   }
+  const plays = Object.values(best).map(x => x.play);
   const started = new Date(g.kickoff_utc) <= new Date();
-  return { g, qh, qa, pure, anch, cons, plays, confirmed: qh.confirmed && qa.confirmed, started };
+  return { g, qh, qa, pure, anch, cons, plays, confirmed: qh.confirmed && qa.confirmed, started, fi };
+}
+// line movement since the first pull: Pinnacle when available, else the US median
+function moveOf(g, market, side) {
+  const H = g.line_history || []; if (H.length < 2 || market === "ml") return null;
+  const src = H[0].sharp && H[H.length - 1].sharp && H[0].sharp.home_spread != null ? "sharp" : "us";
+  const a = H[0][src], b = H[H.length - 1][src]; if (!a || !b) return null;
+  if (market === "spread") { if (a.home_spread == null || b.home_spread == null) return null; const d = b.home_spread - a.home_spread; if (!d) return { d: 0, toward: null, from: a.home_spread, to: b.home_spread, src };
+    return { d, toward: side === "home" ? d < 0 : d > 0, from: a.home_spread, to: b.home_spread, src }; }
+  if (a.total == null || b.total == null) return null; const d = b.total - a.total; if (!d) return { d: 0, toward: null, from: a.total, to: b.total, src };
+  return { d, toward: side === "over" ? d > 0 : d < 0, from: a.total, to: b.total, src };
+}
+function moveTxt(g, p) {
+  const m = p.move; if (!m) return '<span class="mute">—</span>';
+  const fmt = v => p.market === "total" ? v : (v <= 0 ? g.home + " " + sg(v) : g.away + " " + sg(-v));
+  if (!m.d) return `<span class="mute" title="${m.src === "sharp" ? "Pinnacle" : "US median"}">no move</span>`;
+  return `<span class="${m.toward ? "pos" : "neg"}" title="${m.src === "sharp" ? "Pinnacle" : "US median"} since first pull">${fmt(m.from)} → ${fmt(m.to)} ${m.toward ? "✓" : "✗"}</span>`;
 }
 function pickLabel(g, p) {
   if (p.market === "total") return (p.side === "over" ? "Over " : "Under ") + p.point;
@@ -176,28 +207,25 @@ function ago(t) { const s = (Date.now() - new Date(t)) / 1000; if (s < 3600) ret
 function kickTxt(g) { return new Date(g.kickoff_utc).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); }
 function render() {
   header();
-  ["plays", "games", "teams", "log", "model", "settings"].forEach(t => $("#t-" + t).classList.toggle("hidden", t !== TAB));
-  ({ plays: rPlays, games: rGames, teams: rTeams, log: rLog, model: rModel, settings: rSettings })[TAB]();
+  ["plays", "games", "teams", "log", "tracker", "model", "settings"].forEach(t => $("#t-" + t).classList.toggle("hidden", t !== TAB));
+  ({ plays: rPlays, games: rGames, teams: rTeams, log: rLog, tracker: rTracker, model: rModel, settings: rSettings })[TAB]();
 }
 
 /* ---------- Plays ---------- */
 function allPlays() {
-  const out = [];
+  const out = [], view = S.settings.mode;
   for (const g of D.games) {
     const c = computeGame(g);
-    const groups = {};
-    for (const p of c.plays) { if (!p.tier) continue; (groups[p.market + "|" + p.side] ||= []).push(p); }
-    for (const ps of Object.values(groups)) {
-      const modes = ps.map(p => p.mode);
-      const show = S.settings.mode === "both" ? ps : ps.filter(p => p.mode === S.settings.mode);
-      if (!show.length) continue;
-      const top = show.reduce((a, b) => (b.tier > a.tier || (b.tier === a.tier && b.ev > a.ev)) ? b : a);
-      out.push({ c, g, p: top, modes, both: modes.length === 2 });
+    for (const p of c.plays) {
+      if (!p.tier) continue;
+      if (view !== "both" && !p.modes.includes(view)) continue;
+      out.push({ c, g, p, modes: p.modes, both: p.modes.length === 2 });
     }
   }
-  return out.sort((a, b) => (a.c.started - b.c.started) || (b.p.tier - a.p.tier) || (b.both - a.both) || (b.p.ev - a.p.ev));
+  return out.sort((a, b) => (a.c.started - b.c.started) || (b.p.tier - a.p.tier) || (b.both - a.both) || ((b.p.cal ?? b.p.ev) - (a.p.cal ?? a.p.ev)));
 }
 function savedFor(g, p) { return Object.values(S.bets).find(b => !b.deleted && b.game_id === g.game_id && b.market === p.market && b.side === p.side); }
+const SKIP_REASONS = ["News the model can't see", "Line moved", "Gut / matchup read", "Too many plays this week", "Other"];
 function rPlays() {
   const rows = allPlays(), R = rules(), u = S.settings.unit;
   const ready = rows.filter(r => r.c.confirmed && !r.c.started);
@@ -208,24 +236,25 @@ function rPlays() {
     <div class="kpi">Total risk<b>${units.toFixed(1)}u · $${(units * u).toFixed(0)}</b></div>
     <div class="kpi">Waiting on QB confirm<b>${rows.filter(r => !r.c.confirmed && !r.c.started).length}</b></div>
     <div class="kpi">Flagged by both modes<b>${ready.filter(r => r.both).length}</b></div></div>
-    <p class="note">Green rows = both modes agree. Pure-model EV is what the EPA model implies and is <b>not calibrated</b> (it ran ~8 points too confident in the backtest). "Cal. EV" is the market-anchored EV for the same bet. ⚠ = gap over ${R.warn.spread} pts (spread) / ${R.warn.total} pts (total): usually missing news, check injuries.</p></div>`;
-  h += `<div class="card tw"><table><thead><tr><th>Size</th><th>Pick</th><th class="num">Price</th><th>Book</th><th>Game</th><th class="num">Model</th><th class="num">Market</th><th class="num">Gap</th><th class="num">Model EV</th><th class="num">Cal. EV</th><th>Modes</th><th>Flags</th><th></th></tr></thead><tbody>`;
-  if (!rows.length) h += `<tr><td colspan="13" class="mute">No plays meet your thresholds right now.</td></tr>`;
+    <p class="note">Rule set ${esc(R.name)}: spreads = pure gap ≥ ${R.spread.pure_gap} pts (1u); totals = pure gap ${R.total.pure_gap}–${R.total.pure_gap_max ?? "∞"} pts with Cal. EV ≥ ${pct(R.total.pure_cal_floor ?? -1)}, <i>or</i> anchored EV ≥ ${pct(R.total.anch_ev[0], 0)}; 1.5u when both legs agree or anchored EV ≥ ${pct(R.total.anch_ev[1], 0)}.${R.ml.pure_on || R.ml.anch_on ? "" : " Moneylines off."} Green rows = both legs agree. "Model EV" is the pure model's (not calibrated); "Cal. EV" is the market-anchored EV. Line move ✓ = sharp line moved toward the pick since the first pull. ⚠ = gap over ${R.warn.spread} pts (spread) / ${R.warn.total} pts (total).</p></div>`;
+  h += `<div class="card tw"><table><thead><tr><th>Size</th><th>Pick</th><th class="num">Price</th><th>Book</th><th>Game</th><th class="num">Model</th><th class="num">Market</th><th class="num">Gap</th><th class="num">Model EV</th><th class="num">Cal. EV</th><th>Line move</th><th>Modes</th><th>Flags</th><th></th></tr></thead><tbody>`;
+  if (!rows.length) h += `<tr><td colspan="14" class="mute">No plays meet your thresholds right now.</td></tr>`;
   for (const r of rows) {
     const { g, p, c } = r, saved = savedFor(g, p);
-    const modelTxt = p.market === "total" ? f1((p.mode === "pure" ? c.pure : c.anch).t) : lineTxt(g, (p.mode === "pure" ? c.pure : c.anch).m);
+    const modelTxt = p.market === "total" ? f1(c.pure.t) : lineTxt(g, c.pure.m);
     const mkt = p.market === "total" ? f1(c.cons?.total) : lineTxt(g, c.cons?.home_spread == null ? null : -c.cons.home_spread);
     const flags = [p.warn ? `<span class="warn" title="Large gap vs market">⚠</span>` : "", g.flags.week18 ? `<span class="badge bq">Wk 18</span>` : "", g.flags.playoffs ? `<span class="badge">Playoffs</span>` : "",
       !c.confirmed ? `<span class="badge bq" title="QB status uncertain">QB?</span>` : "", c.started ? `<span class="badge bx">Started</span>` : ""].join(" ");
     const btn = c.started ? "" : !c.confirmed ? `<button class="sm" onclick="goGame('${g.game_id}')">Confirm QB</button>` :
-      saved ? `<span class="mute">Saved ✓</span>` : `<button class="sm pri" onclick='saveBet(${JSON.stringify(g.game_id)},${JSON.stringify(p.mode)},${JSON.stringify(p.market)},${JSON.stringify(p.side)})'>Save bet</button>`;
+      saved ? `<span class="mute">${saved.skipped ? "Skipped" : "Saved ✓"}</span>` : `<button class="sm pri" onclick='saveBet(${JSON.stringify(g.game_id)},${JSON.stringify(p.market)},${JSON.stringify(p.side)})'>Save bet</button>
+        <select class="sm" style="width:72px;font-size:12px" title="Skip this play (logged so you can see how skipped plays did)" onchange='if(this.value)saveBet(${JSON.stringify(g.game_id)},${JSON.stringify(p.market)},${JSON.stringify(p.side)},this.value)'><option value="">Skip…</option>${SKIP_REASONS.map(r => `<option>${r}</option>`).join("")}</select>`;
     h += `<tr class="${!c.confirmed || c.started ? "dim" : ""} ${r.both ? "both" : ""}">
       <td><span class="badge ${p.tier === 2 ? "b2" : "b1"}">${p.units}u · $${(p.units * u).toFixed(0)}</span></td>
       <td><b>${esc(pickLabel(g, p))}</b></td><td class="num">${am(p.price)}</td><td>${esc(p.book)}</td>
       <td>${g.away} @ ${g.home} <span class="mute">${kickTxt(g)}</span></td>
       <td class="num">${modelTxt}</td><td class="num">${mkt}</td><td class="num">${p.gap == null ? "—" : sg(p.gap)}</td>
-      <td class="num ${cls(p.ev)}">${pct(p.ev)}</td><td class="num ${cls(p.cal)}">${pct(p.cal)}</td>
-      <td>${r.both ? "Both" : p.mode === "pure" ? "Pure" : "Anchored"}</td><td>${flags}</td><td>${btn}</td></tr>`;
+      <td class="num ${cls(p.ev)}">${pct(p.ev)}</td><td class="num ${cls(p.cal)}">${pct(p.cal)}</td><td>${moveTxt(g, p)}</td>
+      <td>${r.both ? "Both" : p.modes[0] === "pure" ? "Pure" : "Anchored"}</td><td>${flags}</td><td>${btn}</td></tr>`;
   }
   h += `</tbody></table></div>`;
   $("#t-plays").innerHTML = h;
@@ -237,13 +266,14 @@ function rGames() {
   let h = `<p class="note">Pick the starting QB for any game marked <span class="badge bq">QB?</span>, then click Confirm. Manual adjustments (home points / total points) apply to both modes — use them for news the model can't see (e.g. a star WR or LT out).</p>`;
   for (const g of D.games) {
     const c = computeGame(g), adj = S.adj[g.game_id] || {};
-    const wx = g.weather ? `${f1(g.weather.temp)}°F · wind ${f1(g.weather.wind)} mph · rain/snow ${g.weather.precip_prob ?? "—"}%` : (g.roof === "dome" || g.roof === "retractable" ? "Indoors / roof" : "No forecast yet");
+    const wx = g.weather ? `${f1(g.weather.temp)}°F · wind ${f1(g.weather.wind)} mph · rain/snow ${g.weather.precip_prob ?? "—"}% (${g.weather.precip_mm ?? 0} mm/hr)` : (g.roof === "dome" || g.roof === "retractable" ? "Indoors / roof" : "No forecast yet");
     h += `<div class="card gcard" id="g-${g.game_id}"><div class="row" style="justify-content:space-between"><h3>${g.away} @ ${g.home} <span class="mute" style="font-weight:400">· ${kickTxt(g)} · ${esc(g.stadium)}${g.location === "Neutral" ? " (neutral)" : ""}</span></h3>
       <div>${g.flags.week18 ? '<span class="badge bq">Week 18 — check who is resting</span> ' : ""}${g.div_game ? '<span class="badge">Division</span> ' : ""}${c.confirmed ? '<span class="badge b2">QBs confirmed</span>' : '<span class="badge bq">QB?</span>'}</div></div>
-      <p class="note">Weather: ${wx} · Rest: ${g.away} ${g.rest.away ?? "—"}d, ${g.home} ${g.rest.home ?? "—"}d · Lines: ${esc(g.odds_source)}</p>
+      <p class="note">Weather: ${wx} · Rest: ${g.away} ${g.rest.away ?? "—"}d, ${g.home} ${g.rest.home ?? "—"}d · Lines: ${esc(g.odds_source)}${g.referee ? " · Referee: " + esc(g.referee) : ""}</p>
       <div class="row"><div class="col">${qbBlock(g, "away")}${qbBlock(g, "home")}
         <div style="margin-top:6px">Manual adj: ${g.home} margin <input type="number" step="0.5" value="${adj.m || 0}" onchange="setAdj('${g.game_id}','m',this.value)"> total <input type="number" step="0.5" value="${adj.t || 0}" onchange="setAdj('${g.game_id}','t',this.value)"></div></div>
       <div class="col">${projTable(g, c)}</div></div>
+      ${injBlock(g, c)}
       <details><summary>Why the model says this (components)</summary>${compTable(g, c)}</details>
       <details><summary>All book prices (${new Set(g.offers.filter(o => o.region === "us").map(o => o.key)).size} books)</summary>${offersTable(g, c)}</details>
       ${g.line_history.length ? `<details><summary>Line movement (${g.line_history.length} pulls)</summary>${histTable(g)}</details>` : ""}
@@ -252,6 +282,21 @@ function rGames() {
   }
   $("#t-games").innerHTML = h || `<div class="card">No upcoming games.</div>`;
 }
+function injBlock(g, c) {
+  const im = g.injuries_model || {}; const rows = [...(im.away || []).map(p => ["away", p]), ...(im.home || []).map(p => ["home", p])];
+  if (!rows.length) return `<p class="note">No starters (60%+ snaps) on the injury report.</p>`;
+  const set = S.inj[g.game_id] || {};
+  const used = (D.coef.margin.features.some(f => f.startsWith("f_inj")) || D.coef.total.features.includes("f_inj_sum"));
+  return `<div style="margin:6px 0"><b>Starters on the injury report</b> <span class="note">(tick = out. Out/Doubtful/reserve are pre-ticked; decide on Questionable. ${injNote()})</span><div class="note">` +
+    rows.map(([side, p]) => { const k = side + "|" + p.name; const out = k in set ? set[k] : p.auto_out;
+      return `<label style="margin-right:12px;display:inline-block"><input type="checkbox" ${out ? "checked" : ""} onchange="setInj('${g.game_id}','${esc(k).replace(/'/g, "\\'")}',this.checked)"> ${g[side]} ${esc(p.name)} (${p.pos}, ${(p.share * 100).toFixed(0)}% snaps) — <b>${esc(p.status || "")}</b></label>`; }).join("") + `</div></div>`;
+}
+function injNote() {
+  const m = D.coef.margin.features, t = D.coef.total.features, used = [];
+  if (m.includes("f_inj_off")) used.push("offensive starters move the spread"); if (m.includes("f_inj_def")) used.push("defensive starters move the spread"); if (t.includes("f_inj_sum")) used.push("offensive starters move the total");
+  return used.length ? "Right now " + used.join(", ") + "; other groups didn't improve accuracy in testing." : "Injuries didn't improve accuracy in the last refit, so these are for information only.";
+}
+function setInj(gid, k, v) { const s = S.inj[gid] ||= {}; s[k] = v; s.ts = Date.now(); save(); render(); }
 function qbBlock(g, side) {
   const q = g.qb[side], sel = qbSel(g, side), team = g[side];
   const opts = q.options.map(o => `<option value="${esc(o.id)}" ${o.id === sel.id ? "selected" : ""}>${esc(o.name)} (${sg(o.rating, 3)} EPA/db${o.db_season ? ", " + o.db_season + " db" : ""}${o.report ? ", " + o.report : ""})</option>`).join("");
@@ -274,7 +319,10 @@ function projTable(g, c) {
   return h;
 }
 const COMP_NAMES = { f_hfa: "Home field", f_epa_diff: "EPA matchup (adj. off − opp. adj. def, × plays)", f_qb_diff: "QB vs team baseline", f_rest: "Rest days difference", f_tz: "Time-zone travel",
-  intercept: "Intercept", f_epa_sum: "Combined EPA matchup × plays", f_league: "League scoring level (last 256 games)", f_qb_sum: "QB vs team baselines", f_pace: "Pace (combined plays)", f_proe: "Pass rate over expected", f_wind: "Wind over 10 mph", f_cold: "Degrees below 40°F", f_dome: "Indoors" };
+  intercept: "Intercept", f_epa_sum: "Combined EPA matchup × plays", f_league: "League scoring level (last 256 games)", f_qb_sum: "QB vs team baselines", f_pace: "Pace (combined plays)", f_proe: "Pass rate over expected", f_wind: "Wind over 10 mph", f_cold: "Degrees below 40°F", f_dome: "Indoors",
+  f_elo_diff: "Elo (score-based) difference", f_st_diff: "Special teams EPA difference", f_st_sum: "Special teams EPA (both)", f_hit_diff: "Pass-rush matchup (sacks + hits)",
+  f_hit_sum: "Pressure (both offenses)", f_inj_off: "Offensive starters newly out", f_inj_def: "Defensive starters newly out", f_inj_sum: "Offensive starters out (both)",
+  f_npace: "Neutral pace (faster = higher)", f_ref: "Referee crew total tendency", f_precip: "Rain/snow (mm/hr)" };
 function compTable(g, c) {
   const F = g.features;
   const side = (k, a, b) => `${g.away} ${sg(F[a], 3)} · ${g.home} ${sg(F[b], 3)}`;
@@ -289,13 +337,13 @@ function offersTable(g, c) {
   const books = {};
   for (const o of g.offers.filter(o => o.region === "us")) (books[o.book] ||= {})[o.market + "|" + o.side] = o;
   const best = {};
-  for (const p of c.plays) if (p.mode === (S.settings.mode === "anchored" ? "anchored" : "pure")) best[p.market + "|" + p.side] = p.book;
+  for (const p of c.plays) best[p.market + "|" + p.side] = p.book;
   const cols = [["spread", "away", g.away], ["spread", "home", g.home], ["total", "over", "Over"], ["total", "under", "Under"], ["ml", "away", g.away + " ML"], ["ml", "home", g.home + " ML"]];
   let h = `<div class="tw"><table><thead><tr><th>Book</th>${cols.map(x => `<th class="num">${x[2]}</th>`).join("")}</tr></thead><tbody>`;
   for (const [b, m] of Object.entries(books)) {
     h += `<tr><td>${esc(b)}${S.settings.excluded.includes(Object.values(m)[0].key) ? ' <span class="mute">(excluded)</span>' : ""}</td>` + cols.map(([mk, sd]) => { const o = m[mk + "|" + sd]; if (!o) return `<td class="num mute">—</td>`; const pt = mk === "ml" ? "" : (mk === "spread" ? sg(o.point) : o.point) + " "; return `<td class="num ${best[mk + "|" + sd] === b ? "pos" : ""}">${pt}${am(o.price)}</td>`; }).join("") + `</tr>`;
   }
-  return h + `</tbody></table></div><p class="note">Green = best price for that side under the current mode's probabilities.</p>`;
+  return h + `</tbody></table></div><p class="note">Green = best price for that side (highest calibrated EV).</p>`;
 }
 function histTable(g) {
   return `<table><thead><tr><th>Pulled</th><th class="num">Spread (median)</th><th class="num">Total</th><th class="num">Pinnacle spread</th><th class="num">Pinnacle total</th></tr></thead><tbody>` +
@@ -312,10 +360,10 @@ function setAdj(gid, k, v) { const a = S.adj[gid] ||= {}; a[k] = +v || 0; a.ts =
 let teamSort = ["adj_net", -1];
 function rTeams() {
   const cols = [["team", "Team"], ["games", "G"], ["off_epa", "Off EPA/play"], ["def_epa", "Def EPA/play"], ["net_epa", "Net EPA/play"], ["adj_off", "Adj. off"], ["adj_def", "Adj. def"], ["adj_net", "Adj. net"],
-    ["adj_pass_off", "Pass off"], ["adj_rush_off", "Rush off"], ["adj_pass_def", "Pass def"], ["adj_rush_def", "Rush def"], ["plays", "Plays/g"], ["pass_rate", "Pass rate"], ["proe", "PROE"]];
+    ["adj_pass_off", "Pass off"], ["adj_rush_off", "Rush off"], ["adj_pass_def", "Pass def"], ["adj_rush_def", "Rush def"], ["st", "ST EPA/g"], ["hit_allowed", "Sack+hit allowed"], ["hit_gen", "Sack+hit gen."], ["elo", "Elo"], ["plays", "Plays/g"], ["spp", "Sec/play"], ["pass_rate", "Pass rate"], ["proe", "PROE"]];
   const rows = [...D.teams].sort((a, b) => { const [k, d] = teamSort; return (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * d; });
-  const fmt = (k, v) => v == null ? "—" : k === "team" || k === "games" ? v : k === "plays" ? f1(v) : k === "pass_rate" ? (v * 100).toFixed(0) + "%" : k === "proe" ? sg(v) : sg(v, 3);
-  const good = (k, v) => v == null || ["team", "games", "plays", "pass_rate", "proe"].includes(k) ? "" : (k.includes("def") ? (v < 0 ? "pos" : "neg") : cls(v));
+  const fmt = (k, v) => v == null ? "—" : k === "team" || k === "games" ? v : ["plays", "spp"].includes(k) ? f1(v) : k === "elo" ? Math.round(v) : ["pass_rate", "hit_allowed", "hit_gen"].includes(k) ? (v * 100).toFixed(1) + "%" : k === "proe" ? sg(v) : k === "st" ? sg(v, 2) : sg(v, 3);
+  const good = (k, v) => v == null || ["team", "games", "plays", "pass_rate", "proe", "spp", "elo", "hit_allowed", "hit_gen"].includes(k) ? "" : (k.includes("def") ? (v < 0 ? "pos" : "neg") : cls(v));
   let h = `<p class="note">Raw = this season, all plays. Adjusted = opponent-adjusted, garbage time removed (win prob 10–90%), recent games weighted more (half-life ${D.meta.model.params.half_life_wk} weeks), last season fades out by Week 9. Defense: negative is good. Click a header to sort.</p><div class="card tw"><table><thead><tr>`;
   h += cols.map(([k, n]) => `<th class="${k === "team" ? "" : "num"}" onclick="teamSort=[\'${k}\',teamSort[0]==='${k}'?-teamSort[1]:-1];rTeams()">${n}${teamSort[0] === k ? (teamSort[1] > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + `</tr></thead><tbody>`;
   h += rows.map(r => `<tr>${cols.map(([k]) => `<td class="${k === "team" ? "" : "num"} ${good(k, r[k])}">${fmt(k, r[k])}</td>`).join("")}</tr>`).join("");
@@ -323,15 +371,14 @@ function rTeams() {
 }
 
 /* ---------- Bets ---------- */
-function saveBet(gid, mode, market, side) {
+function saveBet(gid, market, side, skipReason) {
   const g = D.games.find(x => x.game_id === gid), c = computeGame(g);
-  const ps = c.plays.filter(p => p.market === market && p.side === side && p.tier);
-  const p = ps.find(x => x.mode === mode) || ps[0]; if (!p) return;
-  const P = mode === "pure" ? c.pure : c.anch;
+  const p = c.plays.find(p => p.market === market && p.side === side && p.tier); if (!p) return;
   const id = uid();
-  S.bets[id] = { id, game_id: gid, season: g.season, week: g.week, kickoff: g.kickoff_utc, home: g.home, away: g.away, modes: ps.map(x => x.mode), market, side, point: p.point, price: p.price, book: p.book,
-    units: Math.max(...ps.map(x => x.units)), unit$: S.settings.unit, model_margin: P.m, model_total: P.t, gap: p.gap, ev: p.ev, cal_ev: p.cal, qb: { home: c.qh.name, away: c.qa.name }, created: Date.now(), updatedAt: Date.now() };
-  save(); render(); toast("Bet saved to log");
+  S.bets[id] = { id, game_id: gid, season: g.season, week: g.week, kickoff: g.kickoff_utc, home: g.home, away: g.away, modes: p.modes, market, side, point: p.point, price: p.price, book: p.book,
+    units: p.units, unit$: S.settings.unit, model_margin: c.pure.m, model_total: c.pure.t, gap: p.gap, ev: p.ev, cal_ev: p.cal, qb: { home: c.qh.name, away: c.qa.name },
+    created: Date.now(), updatedAt: Date.now(), skipped: !!skipReason, reason: skipReason || null };
+  save(); render(); toast(skipReason ? "Logged as skipped" : "Bet saved to log");
 }
 function grade(b) {
   const r = (D.results || []).find(x => x.game_id === b.game_id);
@@ -349,7 +396,8 @@ function grade(b) {
   return { res, pl, clv, clvTxt, score: `${r.away} ${r.away_score} – ${r.home} ${r.home_score}`, close: b.market === "total" ? cl.total_line : b.market === "spread" ? (b.side === "home" ? -cl.spread_line : cl.spread_line) : (b.side === "home" ? cl.home_ml : cl.away_ml) };
 }
 function rLog() {
-  const bets = Object.values(S.bets).filter(b => !b.deleted).sort((a, b) => b.created - a.created);
+  const allb = Object.values(S.bets).filter(b => !b.deleted).sort((a, b) => b.created - a.created);
+  const bets = allb.filter(b => !b.skipped), skipped = allb.filter(b => b.skipped);
   const graded = bets.map(b => ({ b, gr: grade(b) }));
   const done = graded.filter(x => x.gr);
   const sum = arr => { const r = arr.filter(x => x.gr); const risk = r.reduce((s, x) => s + x.b.units, 0), pl = r.reduce((s, x) => s + x.gr.pl, 0);
@@ -378,35 +426,73 @@ function rLog() {
       <td><button class="sm" onclick="delBet('${b.id}')">✕</button></td></tr>`;
   }
   if (!bets.length) h += `<tr><td colspan="14" class="mute">No bets saved yet. Use “Save bet” on the Plays tab.</td></tr>`;
-  $("#t-log").innerHTML = h + `</tbody></table></div>`;
+  h += `</tbody></table></div>`;
+  if (skipped.length) {
+    const sk = skipped.map(b => ({ b, gr: grade(b) })), S2 = sum(sk);
+    h += `<div class="card tw"><b>Skipped plays</b> <span class="note">If you had bet them: ${S2.rec} · ${sg(S2.pl, 2)}u · ROI ${pct(S2.roi)}. Not counted above.</span>
+      <table><thead><tr><th>Wk</th><th>Game</th><th>Pick</th><th class="num">Price</th><th>Reason</th><th>Result</th><th class="num">P/L if bet</th><th></th></tr></thead><tbody>` +
+      sk.map(({ b, gr }) => `<tr><td>${b.season % 100}-${b.week}</td><td>${b.away} @ ${b.home}</td><td>${esc(pickLabel({ home: b.home, away: b.away }, b))}</td><td class="num">${am(b.price)}</td><td>${esc(b.reason)}</td>
+        <td>${gr ? (gr.res === 1 ? '<span class="pos">Win</span>' : gr.res === -1 ? '<span class="neg">Loss</span>' : "Push") : '<span class="mute">Pending</span>'}</td><td class="num ${gr ? cls(gr.pl) : ""}">${gr ? sg(gr.pl, 2) + "u" : ""}</td>
+        <td><button class="sm" onclick="delBet('${b.id}')">✕</button></td></tr>`).join("") + `</tbody></table></div>`;
+    const byR = {}; sk.forEach(x => (byR[x.b.reason] ||= []).push(x));
+    h += `<div class="card tw"><b>Skipped plays by reason</b><table><thead><tr><th>Reason</th><th class="num">Plays</th><th class="num">Record</th><th class="num">Units if bet</th></tr></thead><tbody>` +
+      Object.entries(byR).map(([r, v]) => { const s = sum(v); return `<tr><td>${esc(r)}</td><td class="num">${v.length}</td><td class="num">${s.rec}</td><td class="num ${cls(s.pl)}">${sg(s.pl, 2)}</td></tr>`; }).join("") + `</tbody></table></div>`;
+  }
+  $("#t-log").innerHTML = h;
 }
 function editBet(id, k, v) { const b = S.bets[id]; b[k] = k === "book" ? v : +v; b.updatedAt = Date.now(); save(); render(); }
 function delBet(id) { if (!confirm("Delete this bet from the log?")) return; S.bets[id].deleted = true; S.bets[id].updatedAt = Date.now(); save(); render(); }
 function exportCSV() {
-  const rows = [["season", "week", "game", "market", "side", "point", "price", "book", "units", "modes", "gap", "ev", "result", "pl_units", "close", "clv"]];
-  Object.values(S.bets).filter(b => !b.deleted).forEach(b => { const gr = grade(b); rows.push([b.season, b.week, b.away + "@" + b.home, b.market, b.side, b.point, b.price, b.book, b.units, b.modes.join("+"), b.gap ?? "", b.ev, gr ? gr.res : "", gr ? gr.pl.toFixed(3) : "", gr ? gr.close ?? "" : "", gr ? gr.clv ?? "" : ""]); });
+  const rows = [["status", "season", "week", "game", "market", "side", "point", "price", "book", "units", "modes", "gap", "ev", "result", "pl_units", "close", "clv"]];
+  Object.values(S.bets).filter(b => !b.deleted).forEach(b => { const gr = grade(b); rows.push([b.skipped ? "SKIPPED: " + b.reason : "bet", b.season, b.week, b.away + "@" + b.home, b.market, b.side, b.point, b.price, b.book, b.units, b.modes.join("+"), b.gap ?? "", b.ev, gr ? gr.res : "", gr ? gr.pl.toFixed(3) : "", gr ? gr.close ?? "" : "", gr ? gr.clv ?? "" : ""]); });
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(",")).join("\n")], { type: "text/csv" })); a.download = "nfl-edge-bets.csv"; a.click();
+}
+
+/* ---------- Play tracker (automatic) ---------- */
+function rTracker() {
+  const T = D.tracker || { summary: {}, recent: [] };
+  const lab = { "modes:pure": "Pure leg only", "modes:anchored": "Anchored leg only", "modes:both": "Both legs agree", "market:spread": "Spreads", "market:total": "Totals", "market:ml": "Moneylines", "size:1.0u": "1u plays", "size:1.5u": "1.5u plays" };
+  const cell = x => !x ? `<td colspan="5" class="mute">—</td>` : `<td class="num">${x.bets}</td><td class="num">${x.wins}-${x.losses}</td><td class="num ${cls(x.units_pl)}">${sg(x.units_pl, 2)}u</td><td class="num ${cls(x.roi_pct)}">${x.roi_pct == null ? "—" : sg(x.roi_pct) + "%"}</td><td class="num ${cls(x.avg_clv)}">${x.avg_clv == null ? "—" : sg(x.avg_clv, 2)}</td>`;
+  let h = `<div class="card"><b>Every play the model flagged, graded automatically</b><p class="note">No input needed. "Last seen" = the price at the final odds pull before kickoff (closest to when you bet). "First seen" = when the play first appeared. CLV in points vs nflverse's closing line.</p>
+    <div class="tw"><table><thead><tr><th></th><th colspan="5" style="text-align:center">Last seen before kickoff</th><th colspan="5" style="text-align:center">First seen</th></tr><tr><th></th><th class="num">Plays</th><th class="num">W-L</th><th class="num">Units</th><th class="num">ROI</th><th class="num">CLV</th><th class="num">Plays</th><th class="num">W-L</th><th class="num">Units</th><th class="num">ROI</th><th class="num">CLV</th></tr></thead><tbody>` +
+    (Object.keys(T.summary).length ? Object.entries(T.summary).map(([k, v]) => `<tr><td>${lab[k] || k}</td>${cell(v.last)}${cell(v.first)}</tr>`).join("") : `<tr><td colspan="11" class="mute">Fills in as flagged games finish.</td></tr>`) + `</tbody></table></div></div>`;
+  h += `<div class="card tw"><b>Recent flagged plays</b><table><thead><tr><th>Wk</th><th>Game</th><th>Mode</th><th>Pick (last seen)</th><th class="num">Price</th><th>Book</th><th class="num">Size</th><th class="num">Gap</th><th>Result</th><th class="num">Units</th><th class="num">CLV</th></tr></thead><tbody>` +
+    T.recent.slice(0, 150).map(e => { const b = e.last || e.first, r = e.result && e.result.last;
+      return `<tr><td>${e.season % 100}-${e.week}</td><td>${e.away} @ ${e.home}</td><td>${(e.modes || [e.mode]).length === 2 ? "both" : (e.modes || [e.mode])[0]}</td><td>${esc(pickLabel({ home: e.home, away: e.away }, { ...e, point: b.point }))}${e.qb_confirmed === false ? ' <span class="badge bq">QB?</span>' : ""}</td><td class="num">${am(b.price)}</td><td>${esc(b.book)}</td><td class="num">${b.units}u</td><td class="num">${b.gap == null ? "—" : sg(b.gap)}</td>
+        <td>${r ? (r.res === 1 ? '<span class="pos">Win</span>' : r.res === -1 ? '<span class="neg">Loss</span>' : "Push") : '<span class="mute">Pending</span>'}</td><td class="num ${r ? cls(r.pl) : ""}">${r ? sg(r.pl, 2) : ""}</td><td class="num">${r && r.clv != null ? sg(r.clv, 1) : ""}</td></tr>`; }).join("") + `</tbody></table></div>`;
+  $("#t-tracker").innerHTML = h;
 }
 
 /* ---------- Model / backtest ---------- */
 function rModel() {
   if (!BT) { $("#t-model").innerHTML = `<div class="card">Loading backtest…</div>`; return; }
-  const s = x => x && x.bets ? `<td class="num">${x.bets}</td><td class="num">${x.wins}-${x.losses}-${x.pushes}</td><td class="num">${x.win_pct}%</td><td class="num ${cls(x.units_pl)}">${sg(x.units_pl)}</td><td class="num ${cls(x.roi_pct)}">${sg(x.roi_pct)}%</td><td class="num">${x.avg_ev_pct}%</td>` : `<td colspan="6" class="mute">no bets</td>`;
-  const head = `<tr><th></th><th class="num">Bets</th><th class="num">W-L-P</th><th class="num">Win %</th><th class="num">Units</th><th class="num">ROI</th><th class="num">Avg model EV</th></tr>`;
-  const block = (m, n) => { const x = BT[m]; return `<tr><td><b>${n} — all</b> (${x.per_week}/week)</td>${s(x.all)}</tr>` + x.by_market.map(r => `<tr><td>&nbsp;&nbsp;${r.market}</td>${s(r)}</tr>`).join("") + x.by_tier.map(r => `<tr><td>&nbsp;&nbsp;${r.tier === 2 ? "1.5u" : "1u"} plays</td>${s(r)}</tr>`).join(""); };
-  let h = `<div class="card"><b>Backtest: ${BT.test_seasons}, out-of-sample, your thresholds</b><p class="note">${esc(BT.note)} Each season's model was fitted only on earlier seasons. Breakeven at −110 is 52.4%.</p>
-    <div class="tw"><table><thead>${head}</thead><tbody>${block("pure", "Pure model")}${block("anchored", "Market-anchored")}</tbody></table></div></div>`;
-  h += `<div class="card tw"><b>By season (both modes)</b><table><thead><tr><th>Season</th><th class="num">Pure bets</th><th class="num">Pure ROI</th><th class="num">Anchored bets</th><th class="num">Anchored ROI</th></tr></thead><tbody>` +
-    BT.pure.by_season.map((r, i) => { const a = BT.anchored.by_season.find(x => x.season === r.season) || {}; return `<tr><td>${r.season}${r.season === BT.current_season ? " (to date)" : ""}</td><td class="num">${r.bets}</td><td class="num ${cls(r.roi_pct)}">${sg(r.roi_pct)}%</td><td class="num">${a.bets ?? 0}</td><td class="num ${cls(a.roi_pct)}">${a.roi_pct == null ? "—" : sg(a.roi_pct) + "%"}</td></tr>`; }).join("") + `</tbody></table></div>`;
-  h += `<div class="card tw"><b>Does a bigger gap mean a better bet? (pure model side vs closing line, no juice)</b><table><thead><tr><th>Market</th><th>Gap (pts)</th><th class="num">Games</th><th class="num">Model side won</th></tr></thead><tbody>` +
+  const s = x => x && x.bets ? `<td class="num">${x.bets}</td><td class="num">${x.wins}-${x.losses}-${x.pushes}</td><td class="num">${x.win_pct}%</td><td class="num ${cls(x.units_pl)}">${sg(x.units_pl)}</td><td class="num ${cls(x.roi_pct)}">${sg(x.roi_pct)}%</td>` : `<td colspan="5" class="mute">no bets</td>`;
+  const head = `<tr><th></th><th class="num">Bets</th><th class="num">W-L-P</th><th class="num">Win %</th><th class="num">Units</th><th class="num">ROI</th></tr>`;
+  const ML = { pure: "pure leg only", anchored: "anchored leg only", both: "both legs agree" };
+  const block = (x, n) => !x ? "" : `<tr><td><b>${n}</b> (${x.per_week ?? "—"}/week)</td>${s(x.all)}</tr>` +
+    (x.chosen_2018_21 ? `<tr><td>&nbsp;&nbsp;2018–21 (rules chosen on these)</td>${s(x.chosen_2018_21)}</tr><tr><td>&nbsp;&nbsp;2022–25 (check: not used to choose)</td>${s(x.check_2022_25)}</tr>` : "") +
+    (x.by_market || []).map(r => `<tr><td>&nbsp;&nbsp;${r.market}</td>${s(r)}</tr>`).join("") + (x.by_tier || []).map(r => `<tr><td>&nbsp;&nbsp;${r.tier === 2 ? "1.5u" : "1u"} plays</td>${s(r)}</tr>`).join("") +
+    (x.by_modes || []).map(r => `<tr><td>&nbsp;&nbsp;${ML[r.modes] || r.modes}</td>${s(r)}</tr>`).join("");
+  let h = `<div class="card"><b>Backtest ${BT.test_seasons}: out-of-sample, at closing lines</b><p class="note">${esc(BT.note)} Each season was predicted by a model fitted only on earlier seasons. Breakeven at −110 is 52.4%.</p>
+    <div class="tw"><table><thead>${head}</thead><tbody>${block(BT.rules_result, "Rule set " + (BT.rules?.name || "B"))}
+    ${BT.previous_rules ? `<tr><td colspan="6" class="mute" style="padding-top:12px">Same model, your original thresholds (2018–25)</td></tr><tr><td>Pure model</td>${s(BT.previous_rules.pure)}</tr><tr><td>Market-anchored</td>${s(BT.previous_rules.anchored)}</tr>` : ""}
+    ${BT.v1 && BT.v1.pure ? `<tr><td colspan="6" class="mute" style="padding-top:12px">Previous version (v1)</td></tr><tr><td>v1 Pure model</td>${s(BT.v1.pure.all)}</tr><tr><td>v1 Market-anchored</td>${s(BT.v1.anchored.all)}</tr>` : ""}</tbody></table></div></div>`;
+  if (BT.accuracy_mean) { const a = BT.accuracy_mean; const v1a = BT.v1 && BT.v1.accuracy ? BT.v1.accuracy.filter(r => r.season >= 2018 && r.season <= 2025) : [];
+    const v1m = v1a.length ? (v1a.reduce((s, r) => s + r.rmse_margin_model, 0) / v1a.length).toFixed(2) : "—", v1t = v1a.length ? (v1a.reduce((s, r) => s + r.rmse_total_model, 0) / v1a.length).toFixed(2) : "—";
+    h += `<div class="card"><b>Accuracy, 2018–25 average (RMSE in points; lower is better)</b><table><thead><tr><th></th><th class="num">v1 model</th><th class="num">v2 model</th><th class="num">Closing line</th></tr></thead><tbody>
+      <tr><td>Margin</td><td class="num">${v1m}</td><td class="num">${a.rmse_margin_model.toFixed(2)}</td><td class="num">${a.rmse_margin_market.toFixed(2)}</td></tr>
+      <tr><td>Total</td><td class="num">${v1t}</td><td class="num">${a.rmse_total_model.toFixed(2)}</td><td class="num">${a.rmse_total_market.toFixed(2)}</td></tr></tbody></table></div>`; }
+  h += `<div class="card tw"><b>By season (rule set ${esc(BT.rules?.name || "B")})</b><table><thead>${head}</thead><tbody>` +
+    BT.rules_result.by_season.map(r => `<tr><td>${r.season}${r.season === BT.current_season ? " (to date)" : ""}</td>${s(r)}</tr>`).join("") + `</tbody></table></div>`;
+  const FN = { ...COMP_NAMES, "v1 factors": "v1 factors only (starting point)" };
+  h += `<div class="card tw"><b>Factor selection (2015–19 out-of-sample; change in RMSE when added, negative = helps)</b><table><thead><tr><th>Factor</th><th>Target</th><th class="num">Δ RMSE</th><th>Kept?</th></tr></thead><tbody>` +
+    BT.factor_tests.map(r => `<tr><td>${FN[r.factor] || r.factor}</td><td>${r.target}</td><td class="num">${r.delta_rmse == null ? (r.rmse_margin ? r.rmse_margin + " / " + r.rmse_total : "—") : sg(r.delta_rmse, 3)}</td><td>${r.kept === true ? '<span class="pos">Yes</span>' : r.kept === false ? "No" : ""}${r.note ? ` <span class="note">${esc(r.note)}</span>` : ""}</td></tr>`).join("") + `</tbody></table>
+    <p class="note">In the model now — spread: ${D.coef.margin.features.map((k, i) => `${FN[k] || k} (${D.coef.margin.beta[i].toFixed(3)})`).join(" · ")}. Total: ${D.coef.total.features.map((k, i) => `${FN[k] || k} (${D.coef.total.beta[i + 1].toFixed(3)})`).join(" · ")}.</p></div>`;
+  h += `<div class="card tw"><b>Does a bigger gap mean a better bet? (model side vs closing line, no juice)</b><table><thead><tr><th>Market</th><th>Gap</th><th class="num">Games</th><th class="num">Model side won</th></tr></thead><tbody>` +
     BT.gap_buckets.map(r => `<tr><td>${r.market}</td><td>${r.gap}</td><td class="num">${r.games}</td><td class="num">${r.model_side_win_pct}%</td></tr>`).join("") + `</tbody></table></div>`;
-  h += `<div class="card tw"><b>Accuracy vs the market (RMSE, points; lower is better)</b><table><thead><tr><th>Season</th><th class="num">Margin: model</th><th class="num">anchored</th><th class="num">market</th><th class="num">Total: model</th><th class="num">anchored</th><th class="num">market</th><th class="num">w spread</th><th class="num">w total</th></tr></thead><tbody>` +
+  h += `<div class="card tw"><b>Accuracy vs the market by season</b><table><thead><tr><th>Season</th><th class="num">Margin: model</th><th class="num">anchored</th><th class="num">market</th><th class="num">Total: model</th><th class="num">anchored</th><th class="num">market</th><th class="num">w spread</th><th class="num">w total</th></tr></thead><tbody>` +
     BT.accuracy.map(r => `<tr><td>${r.season}</td><td class="num">${r.rmse_margin_model}</td><td class="num">${r.rmse_margin_anch}</td><td class="num">${r.rmse_margin_market}</td><td class="num">${r.rmse_total_model}</td><td class="num">${r.rmse_total_anch}</td><td class="num">${r.rmse_total_market}</td><td class="num">${r.w_margin}</td><td class="num">${r.w_total}</td></tr>`).join("") + `</tbody></table></div>`;
-  const FN = { ...COMP_NAMES, "Base (EPA + HFA)": "Base model" };
-  h += `<div class="card tw"><b>Factor tests (out-of-sample change in RMSE when added; negative = helps, kept)</b><table><thead><tr><th>Factor</th><th>Target</th><th class="num">Δ RMSE</th><th>Kept?</th></tr></thead><tbody>` +
-    BT.factor_tests.filter(r => r.delta_rmse != null).map(r => `<tr><td>${FN[r.factor] || r.factor}</td><td>${r.target}</td><td class="num">${sg(r.delta_rmse, 3)}</td><td>${r.factor === "f_hfa" ? "Yes" : r.delta_rmse < 0 ? "Yes" : "No"}</td></tr>`).join("") + `</tbody></table>
-    <p class="note">Current coefficients — spread: ${D.coef.margin.features.map((k, i) => `${FN[k] || k} ${D.coef.margin.beta[i].toFixed(3)}`).join(" · ")}. Total: ${D.coef.total.features.map((k, i) => `${FN[k] || k} ${D.coef.total.beta[i + 1].toFixed(3)}`).join(" · ")}.</p></div>`;
-  if (BT.calibration_spread_pure) h += `<div class="card tw"><b>Pure-model spread calibration</b><table><thead><tr><th>Model said</th><th class="num">Bets</th><th class="num">Model %</th><th class="num">Actual %</th></tr></thead><tbody>` +
+  if (BT.calibration_spread_pure && BT.calibration_spread_pure.length) h += `<div class="card tw"><b>Pure-model spread calibration</b><table><thead><tr><th>Model said</th><th class="num">Bets</th><th class="num">Model %</th><th class="num">Actual %</th></tr></thead><tbody>` +
     BT.calibration_spread_pure.map(r => `<tr><td>${r.bucket}</td><td class="num">${r.bets}</td><td class="num">${r.model_p}</td><td class="num">${r.actual}</td></tr>`).join("") + `</tbody></table></div>`;
   $("#t-model").innerHTML = h;
 }
@@ -416,14 +502,21 @@ function rSettings() {
   const R = rules(), books = {};
   D.games.forEach(g => g.offers.filter(o => o.region === "us").forEach(o => books[o.key] = o.book));
   const inp = (path, v, step = 0.5) => `<input type="number" step="${step}" value="${v}" onchange="setRule('${path}',this.value)">`;
-  let h = `<div class="card"><b>Edge thresholds</b><table><thead><tr><th>Market</th><th>1u from (pts)</th><th>1.5u from (pts)</th><th>1u from (EV)</th><th>1.5u from (EV)</th><th>⚠ above (pts)</th></tr></thead><tbody>
-    <tr><td>Spread</td><td>${inp("spread.pts.0", R.spread.pts[0])}</td><td>${inp("spread.pts.1", R.spread.pts[1])}</td><td>${inp("spread.ev.0", R.spread.ev[0] * 100, 1)}%</td><td>${inp("spread.ev.1", R.spread.ev[1] * 100, 1)}%</td><td>${inp("warn.spread", R.warn.spread)}</td></tr>
-    <tr><td>Total</td><td>${inp("total.pts.0", R.total.pts[0])}</td><td>${inp("total.pts.1", R.total.pts[1])}</td><td>${inp("total.ev.0", R.total.ev[0] * 100, 1)}%</td><td>${inp("total.ev.1", R.total.ev[1] * 100, 1)}%</td><td>${inp("warn.total", R.warn.total)}</td></tr>
-    <tr><td>Moneyline</td><td>—</td><td>—</td><td>${inp("ml.ev.0", R.ml.ev[0] * 100, 1)}%</td><td>${inp("ml.ev.1", R.ml.ev[1] * 100, 1)}%</td><td>—</td></tr></tbody></table>
-    <p class="note">Pure mode sizes spreads/totals by points only; anchored mode uses points or EV, whichever is higher. These settings change the site only — Discord alerts use the defaults (edit DEFAULT_RULES in scripts/nflmodel.py to change those).</p>
-    <label><input type="checkbox" ${S.settings.pureML ? "checked" : ""} onchange="S.settings.pureML=this.checked;S.settings.ts=Date.now();save();toast('Saved')"> Count pure-model moneyline plays (backtest: −12.9% ROI — consider turning off)</label>
-    <div style="margin-top:8px">Unit size $ <input type="number" value="${S.settings.unit}" onchange="S.settings.unit=+this.value;S.settings.ts=Date.now();save();toast('Saved')"> <button class="sm" onclick="S.settings.rules=null;S.settings.ts=Date.now();save();render()">Reset thresholds</button></div></div>`;
+  const ck = (path, v) => `<input type="checkbox" ${v ? "checked" : ""} onchange="setRule('${path}',this.checked)">`;
+  const num = (path, v, pctg) => v == null && !pctg ? `<input type="number" step="0.5" placeholder="none" value="" onchange="setRule('${path}',this.value)">` : inp(path, pctg ? (v == null ? "" : (v * 100).toFixed(1)) : v, pctg ? 0.5 : 0.5);
+  const row = (mk, label) => { const r = R[mk]; return `<tr><td>${label}</td><td>${ck(mk + ".pure_on", r.pure_on)}</td>
+    <td>${mk === "ml" ? "EV ≥ " + num(mk + ".pure_ev", r.pure_ev, true) + "% & spread gap ≥ " + num(mk + ".pure_sgap", r.pure_sgap) : num(mk + ".pure_gap", r.pure_gap) + " to " + num(mk + ".pure_gap_max", r.pure_gap_max)}</td>
+    <td>${num(mk + ".pure_cal_floor", r.pure_cal_floor, true)}%</td><td>${ck(mk + ".anch_on", r.anch_on)}</td><td>${num(mk + ".anch_ev.0", r.anch_ev[0], true)}%</td><td>${num(mk + ".anch_ev.1", r.anch_ev[1], true)}%</td>
+    <td>${ck(mk + ".both_upgrade", r.both_upgrade)}</td><td>${mk === "ml" ? "—" : num("warn." + mk, R.warn[mk])}</td></tr>`; };
+  let h = `<div class="card"><b>Edge rules (rule set ${esc(R.name)})</b><div class="tw"><table><thead><tr><th>Market</th><th>Pure leg on</th><th>Pure gap (pts)</th><th>Pure needs Cal. EV ≥</th><th>Anchored leg on</th><th>Anchored 1u EV ≥</th><th>Anchored 1.5u EV ≥</th><th>1.5u if both agree</th><th>⚠ above</th></tr></thead><tbody>
+    ${row("spread", "Spread")}${row("total", "Total")}${row("ml", "Moneyline")}</tbody></table></div>
+    <p class="note">A side is a 1u play if either leg qualifies; 1.5u if both do (when ticked) or anchored EV clears the 1.5u bar. Leave a box blank for "no limit". These change the site only — Discord alerts and the tracker use the defaults in scripts/nflmodel.py (DEFAULT_RULES).</p>
+    <div style="margin-top:8px">Unit size $ <input type="number" value="${S.settings.unit}" onchange="S.settings.unit=+this.value;S.settings.ts=Date.now();save();toast('Saved')"> <button class="sm" onclick="S.settings.rules=null;S.settings.ts=Date.now();save();render()">Reset to rule set ${esc(D.rules.name)}</button></div></div>`;
   h += `<div class="card"><b>Books to shop</b><p class="note">Untick books you don't have an account with. Best price is picked only from ticked books.</p>${Object.keys(books).length ? Object.entries(books).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<label style="margin-right:12px;display:inline-block"><input type="checkbox" ${S.settings.excluded.includes(k) ? "" : "checked"} onchange="toggleBook('${k}',this.checked)"> ${esc(n)}</label>`).join("") : '<span class="mute">No book prices yet (they appear after the first Odds API pull).</span>'}</div>`;
+  const guess = location.hostname.endsWith("github.io") ? location.hostname.split(".")[0] + "/" + location.pathname.split("/").filter(Boolean)[0] : "";
+  h += `<div class="card"><b>Refresh odds now</b><p class="note">The ↻ button runs the workflow immediately (6 credits) so you can check prices right before you bet. It needs a fine-grained token with this repository selected and <b>Actions: Read and write</b>. You can use the same token as sync if you add that permission.</p>
+    Repo <input id="repoIn" style="width:220px" value="${esc(S.settings.repo || guess)}" placeholder="username/repo"> Token <input type="password" id="rtok" style="width:260px" placeholder="${S.refresh.token ? "saved" : "github_pat_… (blank = use sync token)"}">
+    <button class="sm pri" onclick="saveRefresh()">Save</button><p class="note">${esc(S.refresh.status || "")}</p></div>`;
   h += `<div class="card"><b>Cross-device sync</b><p class="note">Bets, QB confirmations, adjustments and settings are stored in a secret gist on your GitHub account. Create a fine-grained token with only <b>Gists: Read and write</b> and paste the same token on each device.</p>
     <input type="password" id="tok" placeholder="github_pat_…" style="width:320px" value="${S.sync.token ? "••••••••" : ""}"> <button class="sm pri" onclick="connectSync()">Connect</button> <button class="sm" onclick="disconnectSync()">Disconnect</button>
     <p class="note">Status: ${esc(S.sync.status || (S.sync.token ? "connected" : "not connected"))}${S.sync.gistId ? " · gist " + esc(S.sync.gistId.slice(0, 8)) + "…" : ""}</p></div>`;
@@ -431,9 +524,34 @@ function rSettings() {
 }
 function setRule(path, v) {
   const R = JSON.parse(JSON.stringify(rules())); const k = path.split("."); let o = R; for (let i = 0; i < k.length - 1; i++) o = o[k[i]];
-  o[k[k.length - 1]] = k[1] === "ev" ? +v / 100 : +v; S.settings.rules = R; S.settings.ts = Date.now(); save(); toast("Saved");
+  const last = k[k.length - 1], isPct = /ev|cal_floor/.test(path);
+  o[last] = typeof v === "boolean" ? v : (v === "" ? null : (isPct ? +v / 100 : +v));
+  S.settings.rules = R; S.settings.ts = Date.now(); save(); toast("Saved"); render();
 }
 function toggleBook(k, on) { const e = new Set(S.settings.excluded); on ? e.delete(k) : e.add(k); S.settings.excluded = [...e]; S.settings.ts = Date.now(); save(); }
+
+/* ============================ refresh odds (workflow_dispatch) ============================ */
+function saveRefresh() { const r = $("#repoIn").value.trim(), t = $("#rtok").value.trim(); S.settings.repo = r; S.settings.ts = Date.now(); if (t) S.refresh.token = t; save(true); toast("Saved"); }
+async function refreshOdds() {
+  const guess = location.hostname.endsWith("github.io") ? location.hostname.split(".")[0] + "/" + location.pathname.split("/").filter(Boolean)[0] : "";
+  const repo = S.settings.repo || guess, tok = S.refresh.token || S.sync.token;
+  if (!repo || !tok) { TAB = "settings"; render(); toast("Add a token under Settings → Refresh odds now"); return; }
+  if (!confirm("Pull fresh odds now? This uses 6 Odds API credits and takes about 2–3 minutes.")) return;
+  const btn = $("#refreshBtn"); btn.disabled = true; btn.textContent = "↻ Running…";
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/update-data.yml/dispatches`, { method: "POST",
+      headers: { Authorization: "Bearer " + tok, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: "main", inputs: { pull_odds: "true", refit: "false" } }) });
+    if (r.status !== 204) throw new Error(r.status + " " + (await r.text()).slice(0, 100));
+    S.refresh.status = "Started " + new Date().toLocaleTimeString(); save(true);
+    const before = D.meta.built;
+    for (let i = 0; i < 24; i++) {
+      await new Promise(res => setTimeout(res, 15000));
+      try { const nd = await (await fetch("data/data.json?t=" + Date.now())).json(); if (nd.meta.built !== before) { D = nd; render(); toast("Odds refreshed"); break; } } catch (e) {}
+    }
+  } catch (e) { S.refresh.status = "Refresh failed: " + e.message; save(true); toast("Refresh failed — see Settings"); }
+  btn.disabled = false; btn.textContent = "↻ Refresh odds";
+}
 
 /* ============================ gist sync ============================ */
 const GFILE = "nfl-edge-sync.json";
@@ -444,11 +562,11 @@ async function gh(path, opt = {}) {
   if (!r.ok) throw new Error(r.status + " " + (await r.text()).slice(0, 120));
   return r.json();
 }
-function payload() { return JSON.stringify({ v: 1, settings: S.settings, confirms: S.confirms, adj: S.adj, bets: S.bets }); }
+function payload() { return JSON.stringify({ v: 2, settings: S.settings, confirms: S.confirms, adj: S.adj, inj: S.inj, bets: S.bets }); }
 function mergeMap(a, b, tsKey) { const o = { ...a }; for (const [k, v] of Object.entries(b || {})) if (!o[k] || (v[tsKey] || 0) > (o[k][tsKey] || 0)) o[k] = v; return o; }
 function mergeIn(r) {
   if (!r) return;
-  S.bets = mergeMap(S.bets, r.bets, "updatedAt"); S.confirms = mergeMap(S.confirms, r.confirms, "ts"); S.adj = mergeMap(S.adj, r.adj, "ts");
+  S.bets = mergeMap(S.bets, r.bets, "updatedAt"); S.confirms = mergeMap(S.confirms, r.confirms, "ts"); S.adj = mergeMap(S.adj, r.adj, "ts"); S.inj = mergeMap(S.inj, r.inj, "ts");
   if (r.settings && (r.settings.ts || 0) > (S.settings.ts || 0)) S.settings = { ...DEF_SETTINGS, ...r.settings, mode: S.settings.mode };
 }
 async function syncNow(pullOnly) {

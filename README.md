@@ -1,31 +1,69 @@
-# NFL Game Edge Model (spreads, moneylines, totals), v1
+# NFL Game Edge Model (spreads, moneylines, totals), v2
 
 A static web app (GitHub Pages) plus a free scheduled data job (GitHub Actions). Each week it:
-1. Rebuilds opponent-adjusted EPA ratings for every team from nflverse play-by-play.
+1. Rebuilds opponent-adjusted team ratings from nflverse play-by-play: EPA, special teams, pace, pressure.
 2. Projects each game's margin and total two ways: **Pure model** and **Market-anchored**.
 3. Shops every US sportsbook for the best price and scores each side by gap (points) and expected value (EV).
-4. Sizes plays at 1u / 1.5u, sends new plays to Discord, and grades your saved bets with closing line value (CLV).
+4. Sizes plays at 1u / 1.5u, sends new plays to Discord, tracks every flagged play automatically, and grades your saved bets.
+
+## What changed in v2
+
+| Area | Change |
+|---|---|
+| Ratings | **Score-based Elo** blended in; **special-teams EPA**; **fumble luck removed** (every fumble counts as an average fumble); neutral-situation **seconds per play**; **sack + QB-hit** rates; separate shrinkage for offense and defense |
+| QB | Ratings **opponent-adjusted**; rookies and backups start from a prior based on **draft slot** |
+| Totals | **Pass rate over expected** and **neutral pace** added. Referee and rain are tested and kept only if they help |
+| Injuries | **Starters (60%+ snaps)** from snap counts × injury report. Out/Doubtful pre-ticked; you decide on Questionable (optional) |
+| Selection | Rating settings tuned on real out-of-sample accuracy; factors chosen by forward selection on 2015–19 |
+| Edge rules | **Rule set B**: spreads 4+ pts (pure); totals pure 4–7 pts with calibrated EV ≥ 0 or anchored EV ≥ 5%; 1.5u when both agree or anchored EV ≥ 8%; moneylines off. Alerts show **line movement** |
+| Tracking | **Play tracker**: every flagged play graded automatically at its first-seen and last-seen (pre-kickoff) price |
+| Your input | **Skip** button with a reason, so you can see how skipped plays would have done |
+| Odds timing | Pulls before each kickoff window, **Sunday 7:00 AM Central** year-round, plus an on-demand **↻ Refresh odds** button |
+| Upkeep | **Monthly automatic refit** (1st of each month) |
 
 ## What's automated vs. what you do
 
 | Item | Source | When |
 |---|---|---|
-| Team EPA (offense, defense, pass/rush, opponent-adjusted), pace, pass rate | nflverse play-by-play | Every run |
-| Projected starting QBs, QB ratings, injury report, rest, schedule | nflverse | Every run |
-| Kickoff weather (wind, temp, rain/snow %) | Open-Meteo (free, no key) | Every run |
-| Odds from every US book + Pinnacle (the sharp anchor) | The Odds API (free key) | Tue, Thu, Sat, Sun morning, Mon |
-| Fallback lines when there's no API pull | nflverse consensus line | Every run |
-| Discord alerts for new or upgraded plays | Discord webhook (free) | After each odds pull |
-| Grading, P/L, CLV for saved bets | nflverse final scores + closing lines | Automatic |
-| **Confirm a QB when the starter is Questionable / Out / unclear** | **You** (Games & QBs tab) | When the site shows **QB?** |
-| **Click "Save bet" for bets you place** | **You** | Per bet |
-| Optional: manual adjustment for news the model can't see | You | Rarely |
+| Team ratings, Elo, QB ratings, injuries, rest, schedule, referee | nflverse | Every run |
+| Kickoff weather (wind, temp, rain/snow) | Open-Meteo (free) | Every run |
+| Odds from every US book + Pinnacle (the sharp anchor) | The Odds API (free key) | See schedule below |
+| Discord alerts for new or upgraded plays | Discord webhook | After each odds pull |
+| Play tracker + grading of your saved bets | nflverse scores + closing lines | Automatic |
+| Refit + backtest | GitHub Actions | 1st of every month |
+| **Confirm a QB** when the starter is Questionable / Out / unclear | **You** | When the site shows **QB?** |
+| **Save bet** / **Skip** | **You** | Per play |
+| Optional: tick Questionable starters you think will sit; manual adjustment | You | Rarely |
 
-## Setup (one time, about 20 minutes)
+### Odds schedule (Central time)
+
+| Day | Time (CT, winter) | Purpose |
+|---|---|---|
+| Tue | 9:17 AM | Opening lines |
+| Thu | 5:17 PM | Before Thursday night |
+| Sat | 9:47 AM | Saturday games / early look |
+| **Sun** | **7:00 AM** | **Early Sunday look (stays 7 AM year-round)** |
+| Sun | 10:17 AM | Before the noon CT games |
+| Sun | 2:17 PM | Before the afternoon games |
+| Sun | 6:17 PM | Before Sunday night |
+| Mon | 6:17 PM | Before Monday night |
+
+- **Daylight time:** from March to early November, every pull except the Sunday 7 AM one runs an hour later in Central time. The Sunday 7 AM pull has two scheduled runs and the script keeps whichever one lands at 7 AM.
+- **Credits:** each pull costs 6 credits. That's 8 pulls a week, about 210 of your 500 free credits a month. Each ↻ Refresh costs 6 more.
+- **GitHub delays:** GitHub can start scheduled runs 5–20 minutes late, so use ↻ Refresh for an exact pre-kickoff price.
+
+## Upgrading from v1 (5 minutes)
+1. In your repo: **Add file → Upload files** and drag in everything from the new zip, keeping the folders. Let it replace the old files.
+2. Check that the **two new scripts** are there: `scripts/pipeline.py` and `scripts/weather_backfill.py`.
+3. **Actions → Update model data → Run workflow** → tick **Refit model** → Run. This takes about 20–25 minutes.
+   - It loads historical rain data for the first time and rebuilds the backtest with rain included.
+   - Your bets, QB confirmations and settings are kept, since they live in your browser and sync gist.
+4. **Optional:** set up the ↻ Refresh odds button. Settings → Refresh odds now → paste a token (see below).
+
+## First-time setup
 
 ### 1. Create the repo and upload the files
-1. GitHub → **New repository** → name it (e.g. `nfl-edge-model`) → **Public** → Create.
-2. **Add file → Upload files** → drag in everything from the zip, keeping the folders. The layout must match exactly:
+GitHub → **New repository** → **Public** → **Add file → Upload files** → drag in everything from the zip, keeping the folders:
 
 ```
 index.html
@@ -36,145 +74,147 @@ data/data.json            (rebuilt by the workflow)
 data/fits_static.json     (model coefficients; keep it)
 data/backtest.json        (backtest results; keep it)
 scripts/nflmodel.py
+scripts/pipeline.py
 scripts/build_data.py
 scripts/fit_model.py
+scripts/weather_backfill.py
 .github/workflows/update-data.yml
 ```
 
-The `.github` folder is hidden on Mac. If it doesn't upload, use **Add file → Create new file**, type `.github/workflows/update-data.yml` as the name, and paste the file's contents.
+The workflow creates `data/plays_log.json`, `data/weather_hist.json`, `data/odds_latest.json`, `data/odds_history.json` and `data/alerts_state.json` itself.
 
-### 2. Turn on Pages and workflow permissions
-- **Settings → Pages →** Source: *Deploy from a branch* → Branch: `main` / `(root)` → Save. Your site will be `https://<your-username>.github.io/<repo-name>/`.
-- **Settings → Actions → General → Workflow permissions →** *Read and write permissions* → Save.
+If `.github` doesn't upload: **Add file → Create new file** → name it `.github/workflows/update-data.yml` → paste the contents.
+
+### 2. Pages + permissions
+- **Settings → Pages →** Deploy from a branch → `main` / `(root)`.
+- **Settings → Actions → General → Workflow permissions →** Read and write.
 
 ### 3. Odds API key
-1. Sign up for the free **Starter** plan at the-odds-api.com. The key is emailed to you.
-2. **Settings → Secrets and variables → Actions → New repository secret** → Name `ODDS_API_KEY` → paste the key.
-
-Use a different key from the WR model's so the two don't share credits.
-
-**Credit budget:** each pull costs 6 credits (US books 3 + Pinnacle 3). That's 5 scheduled pulls a week, about 130 of your 500 free monthly credits. Each manual run with "Pull odds" ticked costs 6 more.
+Sign up for the free Starter plan at the-odds-api.com, then add it under **Settings → Secrets and variables → Actions → New repository secret** as `ODDS_API_KEY`.
 
 ### 4. Discord alerts
-1. **Make a private server.** In the Discord app (phone or desktop), tap **+** in the server list → *Create My Own* → *For me and my friends* → name it "NFL Edges".
-2. **Create the webhook.** Hover over the `#general` channel (on phone, long-press it) → ⚙ *Edit Channel* → **Integrations → Webhooks → New Webhook** → name it "Edge Model" → **Copy Webhook URL**.
-3. **Store it in GitHub.** **Settings → Secrets and variables → Actions → New repository secret** → Name `DISCORD_WEBHOOK_URL` → paste the URL.
+1. **Make a private server.** In the Discord app: **+** → *Create My Own* → *For me and my friends* → name it "NFL Edges".
+2. **Create the webhook.** Long-press **#general** → ⚙ *Edit Channel* → **Integrations → Webhooks → New Webhook** → **Copy Webhook URL**.
+3. **Store it in GitHub.** Repo **Settings → Secrets and variables → Actions → New repository secret** → name `DISCORD_WEBHOOK_URL`.
 4. **Turn on notifications.** In the Discord app, long-press the server → *Notification Settings* → **All Messages**.
 
 What an alert looks like:
 
 ```
-NFL edges — 2 new/upgraded play(s) · <your site>
-🟢 HIGH 1.5u · CLE -2.5 (-110) @ DraftKings · ATL @ CLE, Sun 1:00 PM ET
-   Model CLE -6.6 / 38.7 · gap +4.1 pts · EV +28.3% (calibrated +4.6%) · Pure model
-⏳ 1 game(s) with plays are waiting for you to confirm a QB on the site.
+🟢 HIGH 1.5u · CAR -5.5 (-108) @ DraftKings · NO @ CAR, Sun 12:00 PM ET
+   Model CAR -9.6 / 46.1 · gap +4.1 pts · EV +20.8% (calibrated -1.4%) · Pure model · line -5→-5.5 ✓ toward pick
+🟢 HIGH 1.5u · Under 50.5 (-101) @ FanDuel · BUF @ GB, Sun 8:20 PM ET
+   Model BUF -3.6 / 46.6 · gap +3.9 pts · EV +9.8% · Market-anchored
 ```
 
-**How alerts behave:**
-- Each play is sent once. It's sent again only if it moves up a tier, or the best line improves by ≥ 0.5 pt (≥ 15 cents on a moneyline).
-- Games with an unconfirmed QB never alert. Confirm the QB on the site; the play alerts on the next odds pull.
-
-**Optional controls.** Set these under **Settings → Secrets and variables → Actions → Variables** tab:
+**Optional repo variables** (Settings → Secrets and variables → Actions → **Variables**):
 
 | Variable | Values | Default |
 |---|---|---|
 | `ALERT_MODES` | `pure,anchored` · `anchored` · `pure` | both |
 | `ALERT_MIN_UNITS` | `1` or `1.5` | `1` |
-| `ALERT_PURE_ML` | `0` mutes pure-model moneyline alerts | `1` |
-| `SITE_URL` | link shown in alerts | your Pages URL |
+| `SITE_URL` | link in alerts | your Pages URL |
 
-### 5. First run
-**Actions → Update model data → Run workflow** (keep "Pull odds" ticked) → wait ~2 min → open your site and hard-refresh.
+### 5. ↻ Refresh odds button (optional)
+1. Go to GitHub → **Settings → Developer settings → Fine-grained tokens → Generate new token**.
+2. Under *Repository access*, pick **Only select repositories** and choose this repo.
+3. Under *Repository permissions*, set **Actions: Read and write**.
+   - To use the same token for sync, also set *Account permissions → Gists: Read and write*.
+4. On the site: **Settings → Refresh odds now** → paste the token → Save.
+
+The button runs the workflow and reloads the page when the new data lands, usually in 2–3 minutes.
 
 ### 6. Cross-device sync (optional)
-1. Go to GitHub → **Settings → Developer settings → Fine-grained tokens → Generate new token**.
-2. Set *Account permissions → Gists: Read and write*. No repository access is needed.
-3. On the site, open **Settings → Cross-device sync**, paste the token and click Connect. Do this on each device.
+Create a fine-grained token with *Account permissions → Gists: Read and write*. Then on the site, go to **Settings → Cross-device sync** → paste it → Connect. Do this on each device.
 
-Bets, QB confirmations, adjustments and settings are stored in a secret gist and merge item by item, so edits on two devices don't erase each other.
+Bets, skips, QB confirmations, injury ticks and settings all sync.
 
-## Weekly workflow (about 5 minutes)
+## Weekly workflow
 
-1. **Tuesday onward:** a Discord alert arrives after each odds pull, if there are plays.
-2. **Plays tab:** green rows mean both modes agree. Dimmed rows show **Confirm QB**.
-3. **Games & QBs tab:** for any **QB?** game, pick the starter and click **Confirm**. Check the ⚠ games and the injury list.
-4. **Place the bet** at the listed book, then click **Save bet**. If you got a different number, edit the point, price or book in the Bet log.
-5. **After the games:** nothing to do. Results, P/L and CLV fill in automatically.
-6. **Week 18:** games show a "Week 18" badge. Check who's resting starters, and use the manual adjustment if needed.
+1. **Before you bet:** open **Plays**, or tap ↻ Refresh odds first if the last pull is old.
+2. **Confirm QBs:** any dimmed row shows **Confirm QB**. Pick the starter on **Games & QBs** and click Confirm.
+3. **Questionable starters (optional):** on Games & QBs, tick the ones you think will sit.
+4. **Check line movement and agreement:** the **Line move** column shows whether the sharp line moved toward ✓ or away from ✗ the pick this week. Green rows mean both legs agree; those are the 1.5u plays that did best in the backtest.
+5. **Bet or skip:** place the bet and click **Save bet**, or choose a **Skip…** reason.
+6. **After the games:** nothing to do. The Bet log, Skipped plays and Play tracker grade themselves.
 
 ## How the model works
 
 ```
-Ratings (per stat: pass EPA, rush EPA, pass rate, plays, PROE)
+Ratings, per stat:
+  stats: pass EPA, rush EPA, pass rate, plays, PROE, special-teams EPA, sack+hit rate, neutral sec/play
   stat ~ league avg + offense rating + opponent defense rating        (weighted ridge regression)
-  plays with win probability 10–90% only (no garbage time); recent games weighted more (half-life 10 weeks)
-  last season's rating (×0.85) is the prior; its weight fades linearly to 0 by Week 9 (current season only after that)
+  only plays with win probability 10–90% count (no garbage time); fumbles count as an average fumble
+  recent games weigh more (half-life 12 weeks)
+  last season is the prior; its weight fades to 0 by Week 9
 
-Matchup EPA/play = pass rate × (pass off + opp pass def) + (1 − pass rate) × (rush off + opp rush def)
+QB rating = decayed EPA/dropback, opponent-adjusted, shrunk toward a draft-slot prior
+Elo       = 538-style score-based rating (K=20, home +48, one-third revert each offseason)
 
-Pure margin = 1.81 × home field
-            + 1.05 × (home matchup EPA − away matchup EPA) × avg plays
-            + 1.02 × QB adjustment (starter's EPA/dropback vs the QBs behind the team's rating) × pass rate × plays
-            + 0.31 × rest-day difference
-Pure total  = intercept + EPA sum × plays + league scoring level + QB adjustment + pace + wind + cold + indoors
+Pure margin = 1.77 × home field + 0.32 × EPA matchup × plays + 0.94 × QB vs team baseline
+            + 0.26 × rest diff + 0.66 × Elo diff (in points) + 1.12 × offensive starters newly out
+            + 0.39 × special-teams EPA diff
+Pure total  = intercept + EPA sum × plays + league scoring + QB + pace + wind + cold + indoors + PROE + neutral pace
 
-Market-anchored = market + w × (pure − market)     w fitted out-of-sample: spread 0.00, total 0.08
-                  market = Pinnacle when available, else the median of US books
-
-Probabilities   = historical distribution of final margins/totals at that expected value (captures key numbers 3, 7, 10 / 37, 41, 44, 47)
-EV              = P(win) × payout − P(loss)   (pushes refunded)
+Market-anchored = market + w × (pure − market)     w fitted out-of-sample: spread 0.15 (was 0 in v1), total 0.12
+Probabilities   = historical distribution of final margins/totals around that expected value (key numbers)
 ```
 
-Coefficients are refit by `scripts/fit_model.py` (seasons 2013 to date; recent seasons weighted more).
+The coefficients are refit monthly; the **Model & backtest** tab always shows the current ones.
 
-## Your thresholds
+## Edge rules (rule set B)
 
-| Market | 1 unit ($10) | 1.5 units ($15) | ⚠ check inputs |
+Each side (e.g. "Under 50.5") is checked with two legs: the **pure model** and **market-anchored**.
+
+| Market | Pure leg qualifies when… | Anchored leg qualifies when… | Size |
 |---|---|---|---|
-| Spread | gap 2–4 pts **or** EV 5–8% | gap ≥ 4 pts **or** EV ≥ 8% | gap > 6 pts |
-| Total | gap 2–4.5 pts **or** EV 5–8% | gap ≥ 4.5 pts **or** EV ≥ 8% | gap > 7 pts |
-| Moneyline | EV 5–8% | EV ≥ 8% | — |
+| **Spread** | gap ≥ 4 pts (EV > 0) | off | 1u |
+| **Total** | gap 4–7 pts **and** calibrated EV ≥ 0% | EV ≥ 5% | 1u if either leg qualifies; **1.5u if both legs agree, or anchored EV ≥ 8%** |
+| **Moneyline** | off | off | — |
 
-- **Market-anchored:** uses the higher of the points tier and the EV tier.
-- **Pure model:**
-  - Spreads and totals are sized by points only, because the pure model's EV is not calibrated (see below).
-  - A moneyline play also needs the same team's spread gap to qualify.
-- **Every play:** must have EV > 0 at the offered price.
-- **On the site:** all of these can be changed under Settings.
+- **How B was chosen:** about 150 combinations were tested on 2018–21, and the best was then checked on 2022–25 (see Backtest).
+- **Changing the rules:** every number and on/off switch is editable on the site under Settings.
+- **Alerts and the Play tracker** always use the defaults in `scripts/nflmodel.py` (`DEFAULT_RULES`).
+- **⚠ check inputs:** flagged when the gap is over 6 pts (spread) or 7 pts (total).
 
-## Backtest (2018–2025, out-of-sample, at closing lines)
+## Backtest (2018–2025, out-of-sample, at closing lines, which is close to how you bet)
 
-| | Bets/week | Win % | ROI |
+**Rule set B vs. the original thresholds (same v2 model)**
+
+| | Bets | ROI |
+|---|---|---|
+| **Rule set B, 2018–25** | 684 (~4/week) | **+4.7%** |
+| 2018–21 (rules chosen on these) | 426 | +5.5% |
+| 2022–25 (check, not used to choose) | 258 | +3.4% |
+| 2026 to date | 64 | −14.0% |
+| B: spreads / totals | 299 / 385 | +1.9% / +6.6% |
+| B: 1u / 1.5u plays | 553 / 131 | +0.8% / +15.7% |
+| B: pure only / anchored only / both agree | 428 / 179 / 77 | +1.9% / +4.4% / +15.6% |
+| Original thresholds: pure / anchored | 2,261 / 1,258 | −3.8% / −0.4% |
+
+**Model accuracy (RMSE vs. the closing line, points)**
+
+| | v1 | v2 | Closing line |
 |---|---|---|---|
-| **Pure model, all** | 19.6 | 45.5% | **−6.5%** |
-| Pure: spreads | | 49.3% | −5.4% |
-| Pure: totals | | 51.1% | −1.5% |
-| Pure: moneylines | | 35.5% | −12.9% |
-| **Market-anchored, all** | 4.9 | 45.0% | **+3.5%** |
-| Anchored: totals | | 56.9% (197 bets) | +13.1% |
+| Margin | 13.25 | 12.98 | 12.74 |
+| Total | 13.48 | 13.47 | 13.19 |
 
-**How to read this honestly:**
-- **Closing lines are the hardest test.** These bets were placed at nflverse's closing lines. Live bets are placed earlier in the week at the best price across books, which this can't backtest (free historical opening odds don't exist). Your CLV in the Bet log is how you find out whether early bets beat the close.
-- **The pure model doesn't beat closing spreads.** Its side won 48–52% at every gap size, and 43% at gaps over 6 points (hence the ⚠). That's why the fitted anchor weight for spreads is 0.
-- **Pure-model EV is too confident.** When it said 60–65%, spreads actually won about 49%. The **Cal. EV** column shows the market-anchored EV for the same bet.
-- **The anchored results are not statistically significant.** 197 totals bets at 56.9% is about 1.3 standard errors above breakeven.
-- Full tables are in the **Model & backtest** tab.
-
-## Offseason refit
-
-Once a year, in August: **Actions → Run workflow → tick "Refit model"**. It retunes the rating settings on 2013–2017, re-runs the backtest and rewrites `fits_static.json` and `backtest.json`. It takes about 10 minutes.
+**How to read this:**
+- **B improved in both periods**, including 2022–25, which wasn't used to choose it. But +3.4% on 258 bets is within normal variance (one standard error is about ±6%), so no edge is proven.
+- **2026 so far is negative** on a small sample. The Play tracker shows how B does live.
+- **Most of the value is in totals and the 1.5u "both agree" plays.** Spreads at 4+ points are about breakeven.
+- **Accuracy:** v2 halved the spread-error gap to the closing line, and the anchored weight on the model went from 0 to 0.15. Rain is tested on the first refit in GitHub Actions.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| No "Update model data" in Actions | The workflow must be at exactly `.github/workflows/update-data.yml`. |
-| Fails at **Check repo layout** | The red message names the missing file; upload it at that path. |
-| Fails at **Commit updated data** (403) | Settings → Actions → General → Workflow permissions → **Read and write**. |
-| Fails at **Build data/data.json** | Usually a temporary nflverse download error; re-run once. Otherwise copy the last red lines. |
-| "odds: nflverse consensus" in the top bar | No Odds API pull yet, the key is missing, or credits ran out (they reset on the 1st). The nflverse line is used meanwhile. |
-| No Discord messages | Check the `DISCORD_WEBHOOK_URL` secret. Alerts only send on odds-pull runs and only for confirmed-QB games. |
-| A game shows **QB?** | The projected starter is Questionable/Out/unknown. Pick the QB on the Games tab and click Confirm. |
-| Sync says 401/403/404 | Token is wrong, expired, or lacks Gists: Read and write. Make a new one and reconnect. |
+| Fails at **Check repo layout** | The message names the missing file (v2 adds `scripts/pipeline.py` and `scripts/weather_backfill.py`). |
+| Build says "fits_static.json missing or from v1" | Upload the v2 `data/fits_static.json`, or run the workflow with Refit ticked. |
+| Fails at **Commit updated data** (403) | Settings → Actions → General → Workflow permissions → Read and write. |
+| ↻ Refresh says 403/404 | The token needs this repo selected with Actions: Read and write. Also check the repo name in Settings. |
+| "odds: nflverse consensus" | No Odds API pull yet, the key is missing, or credits ran out (they reset on the 1st). |
+| No Discord messages | Check the `DISCORD_WEBHOOK_URL` secret. Alerts send only on odds runs and only for confirmed-QB games. |
+| Sync says 401/403/404 | Token wrong/expired or missing Gists: Read and write. |
 
-Data: nflverse (CC-BY 4.0), The Odds API, Open-Meteo (CC-BY 4.0). For entertainment and research. Not financial advice.
+Data: nflverse (CC-BY 4.0; FTN/PFR data via nflverse), The Odds API, Open-Meteo (CC-BY 4.0). For entertainment and research. Not financial advice.

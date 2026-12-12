@@ -1,0 +1,90 @@
+name: Update model data
+
+on:
+  schedule:
+    # ---- Odds pulls (UTC). 6 credits each; about 8 a week = ~210 of 500 free credits a month ----
+    - cron: "17 15 * * 2"   # Tue  9:17 CT   opening lines
+    - cron: "17 23 * * 4"   # Thu  5:17 CT   before Thursday night (6:17 during daylight time)
+    - cron: "47 15 * * 6"   # Sat  9:47 CT
+    - cron: "3 12 * * 0"    # Sun  7:03 CT   (daylight time; the script skips it in winter)
+    - cron: "3 13 * * 0"    # Sun  7:03 CT   (standard time; the script skips it in summer)
+    - cron: "17 16 * * 0"   # Sun 10:17 CT   before the noon CT games (11:17 daylight time)
+    - cron: "17 20 * * 0"   # Sun  2:17 CT   before the afternoon games (3:17 daylight time)
+    - cron: "17 0 * * 1"    # Sun  6:17 CT   before Sunday night (7:17 daylight time)
+    - cron: "17 0 * * 2"    # Mon  6:17 CT   before Monday night (7:17 daylight time)
+    # ---- Data-only refreshes (injury reports, QB status, results) - no odds credits ----
+    - cron: "37 23 * * 3"   # Wed
+    - cron: "37 23 * * 5"   # Fri (final injury report)
+    # ---- Monthly refit + backtest (1st of the month) ----
+    - cron: "23 8 1 * *"
+  workflow_dispatch:
+    inputs:
+      pull_odds:
+        description: "Pull odds this run (6 credits)"
+        type: boolean
+        default: true
+      refit:
+        description: "Refit the model + backtest first (~15-25 min)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check repo layout
+        run: |
+          for f in index.html requirements.txt scripts/nflmodel.py scripts/pipeline.py scripts/build_data.py scripts/fit_model.py scripts/weather_backfill.py data/fits_static.json data/backtest.json; do
+            if [ ! -f "$f" ]; then echo "::error::Missing $f - upload it at exactly this path (see README > Repo layout)"; exit 1; fi
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Cache past-season nflverse files
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: nflverse-${{ github.run_id }}
+          restore-keys: nflverse-
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Refit model (monthly, or manual)
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.refit) || github.event.schedule == '23 8 1 * *' }}
+        run: python scripts/fit_model.py
+
+      - name: Build data/data.json
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ALERT_MODES: ${{ vars.ALERT_MODES }}
+          ALERT_MIN_UNITS: ${{ vars.ALERT_MIN_UNITS }}
+          ALERT_PURE_ML: ${{ vars.ALERT_PURE_ML }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          SCHEDULE: ${{ github.event.schedule }}
+          PULL_ODDS: ${{ (github.event_name == 'workflow_dispatch' && inputs.pull_odds) && '1' || (contains(fromJSON('["17 15 * * 2","17 23 * * 4","47 15 * * 6","3 12 * * 0","3 13 * * 0","17 16 * * 0","17 20 * * 0","17 0 * * 1","17 0 * * 2"]'), github.event.schedule) && '1' || '0') }}
+        run: python scripts/build_data.py
+
+      - name: Commit updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update model data $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase origin ${{ github.ref_name }} || true
+          git push
