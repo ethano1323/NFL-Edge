@@ -1,6 +1,6 @@
 {
  "version": 2,
- "built": "2026-12-12T01:43:01Z",
+ "built": "2026-12-12T02:34:37Z",
  "test_seasons": "2018-2025",
  "current_season": 2026,
  "note": "Bets placed at CLOSING lines and odds from nflverse - close to how you bet (just before kickoff).",
@@ -54,42 +54,42 @@
  },
  "rules_result": {
   "all": {
-   "bets": 684,
-   "wins": 357,
-   "losses": 314,
-   "pushes": 13,
-   "win_pct": 53.2,
-   "units_risked": 749.5,
-   "units_pl": 35.4,
-   "roi_pct": 4.7,
-   "avg_ev_pct": 24.3,
-   "exp_win_pct": 63.0
+   "bets": 715,
+   "wins": 371,
+   "losses": 330,
+   "pushes": 14,
+   "win_pct": 52.9,
+   "units_risked": 786.5,
+   "units_pl": 32.9,
+   "roi_pct": 4.2,
+   "avg_ev_pct": 24.4,
+   "exp_win_pct": 63.1
   },
   "chosen_2018_21": {
-   "bets": 426,
+   "bets": 439,
    "wins": 222,
-   "losses": 194,
+   "losses": 207,
    "pushes": 10,
-   "win_pct": 53.4,
-   "units_risked": 475.0,
-   "units_pl": 26.2,
-   "roi_pct": 5.5,
-   "avg_ev_pct": 25.1,
-   "exp_win_pct": 62.9
-  },
-  "check_2022_25": {
-   "bets": 258,
-   "wins": 135,
-   "losses": 120,
-   "pushes": 3,
-   "win_pct": 52.9,
-   "units_risked": 274.5,
-   "units_pl": 9.2,
-   "roi_pct": 3.4,
-   "avg_ev_pct": 22.9,
+   "win_pct": 51.7,
+   "units_risked": 489.0,
+   "units_pl": 13.0,
+   "roi_pct": 2.7,
+   "avg_ev_pct": 25.2,
    "exp_win_pct": 63.0
   },
-  "per_week": 4.0,
+  "check_2022_25": {
+   "bets": 276,
+   "wins": 149,
+   "losses": 123,
+   "pushes": 4,
+   "win_pct": 54.8,
+   "units_risked": 297.5,
+   "units_pl": 19.8,
+   "roi_pct": 6.7,
+   "avg_ev_pct": 23.1,
+   "exp_win_pct": 63.2
+  },
+  "per_week": 4.1,
   "by_market": [
    {
     "market": "spread",
@@ -106,83 +106,83 @@
    },
    {
     "market": "total",
-    "bets": 385,
-    "wins": 204,
-    "losses": 177,
-    "pushes": 4,
-    "win_pct": 53.5,
-    "units_risked": 450.5,
-    "units_pl": 29.9,
-    "roi_pct": 6.6,
-    "avg_ev_pct": 21.7,
-    "exp_win_pct": 61.4
+    "bets": 416,
+    "wins": 218,
+    "losses": 193,
+    "pushes": 5,
+    "win_pct": 53.0,
+    "units_risked": 487.5,
+    "units_pl": 27.3,
+    "roi_pct": 5.6,
+    "avg_ev_pct": 22.2,
+    "exp_win_pct": 61.7
    }
   ],
   "by_tier": [
    {
     "tier": 1,
-    "bets": 553,
-    "wins": 281,
-    "losses": 260,
-    "pushes": 12,
-    "win_pct": 51.9,
-    "units_risked": 553.0,
-    "units_pl": 4.6,
-    "roi_pct": 0.8,
-    "avg_ev_pct": 24.0,
-    "exp_win_pct": 63.0
+    "bets": 572,
+    "wins": 288,
+    "losses": 271,
+    "pushes": 13,
+    "win_pct": 51.5,
+    "units_risked": 572.0,
+    "units_pl": 0.1,
+    "roi_pct": 0.0,
+    "avg_ev_pct": 24.1,
+    "exp_win_pct": 63.1
    },
    {
     "tier": 2,
-    "bets": 131,
-    "wins": 76,
-    "losses": 54,
+    "bets": 143,
+    "wins": 83,
+    "losses": 59,
     "pushes": 1,
     "win_pct": 58.5,
-    "units_risked": 196.5,
-    "units_pl": 30.8,
-    "roi_pct": 15.7,
-    "avg_ev_pct": 25.2,
-    "exp_win_pct": 62.6
+    "units_risked": 214.5,
+    "units_pl": 32.8,
+    "roi_pct": 15.3,
+    "avg_ev_pct": 25.7,
+    "exp_win_pct": 63.0
    }
   ],
   "by_modes": [
    {
     "modes": "anchored",
-    "bets": 179,
-    "wins": 92,
-    "losses": 85,
+    "bets": 190,
+    "wins": 100,
+    "losses": 88,
     "pushes": 2,
-    "win_pct": 52.0,
-    "units_risked": 206.0,
-    "units_pl": 9.1,
-    "roi_pct": 4.4,
-    "avg_ev_pct": 13.4,
-    "exp_win_pct": 56.8
+    "win_pct": 53.2,
+    "units_risked": 218.0,
+    "units_pl": 13.6,
+    "roi_pct": 6.3,
+    "avg_ev_pct": 14.6,
+    "exp_win_pct": 57.4
    },
    {
     "modes": "both",
-    "bets": 77,
-    "wins": 45,
-    "losses": 32,
+    "bets": 87,
+    "wins": 51,
+    "losses": 36,
     "pushes": 0,
-    "win_pct": 58.4,
-    "units_risked": 115.5,
-    "units_pl": 18.0,
-    "roi_pct": 15.6,
-    "avg_ev_pct": 30.8,
-    "exp_win_pct": 65.6
+    "win_pct": 58.6,
+    "units_risked": 130.5,
+    "units_pl": 20.2,
+    "roi_pct": 15.5,
+    "avg_ev_pct": 30.2,
+    "exp_win_pct": 65.5
    },
    {
     "modes": "pure",
-    "bets": 428,
+    "bets": 438,
     "wins": 220,
-    "losses": 197,
-    "pushes": 11,
-    "win_pct": 52.8,
-    "units_risked": 428.0,
-    "units_pl": 8.3,
-    "roi_pct": 1.9,
+    "losses": 206,
+    "pushes": 12,
+    "win_pct": 51.6,
+    "units_risked": 438.0,
+    "units_pl": -1.0,
+    "roi_pct": -0.2,
     "avg_ev_pct": 27.6,
     "exp_win_pct": 65.1
    }
@@ -190,133 +190,133 @@
   "by_season": [
    {
     "season": 2018,
-    "bets": 134,
-    "wins": 71,
+    "bets": 133,
+    "wins": 70,
     "losses": 61,
     "pushes": 2,
-    "win_pct": 53.8,
-    "units_risked": 154.0,
-    "units_pl": 13.0,
-    "roi_pct": 8.4,
-    "avg_ev_pct": 25.5,
-    "exp_win_pct": 63.4
+    "win_pct": 53.4,
+    "units_risked": 151.0,
+    "units_pl": 11.0,
+    "roi_pct": 7.3,
+    "avg_ev_pct": 25.2,
+    "exp_win_pct": 63.3
    },
    {
     "season": 2019,
-    "bets": 119,
-    "wins": 63,
-    "losses": 52,
+    "bets": 122,
+    "wins": 64,
+    "losses": 54,
     "pushes": 4,
-    "win_pct": 54.8,
-    "units_risked": 132.5,
-    "units_pl": 9.2,
-    "roi_pct": 6.9,
-    "avg_ev_pct": 22.7,
+    "win_pct": 54.2,
+    "units_risked": 136.0,
+    "units_pl": 6.6,
+    "roi_pct": 4.9,
+    "avg_ev_pct": 22.6,
     "exp_win_pct": 61.3
    },
    {
     "season": 2020,
-    "bets": 114,
-    "wins": 58,
-    "losses": 55,
+    "bets": 124,
+    "wins": 60,
+    "losses": 63,
     "pushes": 1,
-    "win_pct": 51.3,
-    "units_risked": 129.0,
-    "units_pl": 0.9,
-    "roi_pct": 0.7,
-    "avg_ev_pct": 28.5,
-    "exp_win_pct": 64.7
+    "win_pct": 48.8,
+    "units_risked": 140.5,
+    "units_pl": -2.8,
+    "roi_pct": -2.0,
+    "avg_ev_pct": 28.6,
+    "exp_win_pct": 64.8
    },
    {
     "season": 2021,
-    "bets": 59,
-    "wins": 30,
-    "losses": 26,
+    "bets": 60,
+    "wins": 28,
+    "losses": 29,
     "pushes": 3,
-    "win_pct": 53.6,
-    "units_risked": 59.5,
-    "units_pl": 3.1,
-    "roi_pct": 5.2,
-    "avg_ev_pct": 22.4,
-    "exp_win_pct": 61.5
-   },
-   {
-    "season": 2022,
-    "bets": 95,
-    "wins": 52,
-    "losses": 41,
-    "pushes": 2,
-    "win_pct": 55.9,
-    "units_risked": 101.0,
-    "units_pl": 8.6,
-    "roi_pct": 8.5,
-    "avg_ev_pct": 23.0,
+    "win_pct": 49.1,
+    "units_risked": 61.5,
+    "units_pl": -1.8,
+    "roi_pct": -3.0,
+    "avg_ev_pct": 23.6,
     "exp_win_pct": 62.2
    },
    {
+    "season": 2022,
+    "bets": 98,
+    "wins": 55,
+    "losses": 41,
+    "pushes": 2,
+    "win_pct": 57.3,
+    "units_risked": 105.0,
+    "units_pl": 11.6,
+    "roi_pct": 11.0,
+    "avg_ev_pct": 23.3,
+    "exp_win_pct": 62.3
+   },
+   {
     "season": 2023,
-    "bets": 50,
-    "wins": 21,
-    "losses": 28,
+    "bets": 51,
+    "wins": 25,
+    "losses": 25,
     "pushes": 1,
-    "win_pct": 42.9,
-    "units_risked": 53.0,
-    "units_pl": -8.0,
-    "roi_pct": -15.1,
-    "avg_ev_pct": 22.5,
-    "exp_win_pct": 63.3
+    "win_pct": 50.0,
+    "units_risked": 56.0,
+    "units_pl": -0.5,
+    "roi_pct": -0.8,
+    "avg_ev_pct": 23.1,
+    "exp_win_pct": 63.6
    },
    {
     "season": 2024,
-    "bets": 58,
-    "wins": 35,
-    "losses": 23,
-    "pushes": 0,
-    "win_pct": 60.3,
-    "units_risked": 62.0,
-    "units_pl": 10.1,
-    "roi_pct": 16.2,
+    "bets": 68,
+    "wins": 40,
+    "losses": 27,
+    "pushes": 1,
+    "win_pct": 59.7,
+    "units_risked": 73.5,
+    "units_pl": 10.0,
+    "roi_pct": 13.6,
     "avg_ev_pct": 24.9,
-    "exp_win_pct": 64.6
+    "exp_win_pct": 64.7
    },
    {
     "season": 2025,
-    "bets": 55,
-    "wins": 27,
-    "losses": 28,
+    "bets": 59,
+    "wins": 29,
+    "losses": 30,
     "pushes": 0,
-    "win_pct": 49.1,
-    "units_risked": 58.5,
-    "units_pl": -1.4,
-    "roi_pct": -2.5,
-    "avg_ev_pct": 21.0,
+    "win_pct": 49.2,
+    "units_risked": 63.0,
+    "units_pl": -1.3,
+    "roi_pct": -2.0,
+    "avg_ev_pct": 20.8,
     "exp_win_pct": 62.5
    },
    {
     "season": 2026,
-    "bets": 64,
-    "wins": 29,
-    "losses": 35,
+    "bets": 70,
+    "wins": 33,
+    "losses": 37,
     "pushes": 0,
-    "win_pct": 45.3,
-    "units_risked": 70.5,
-    "units_pl": -9.9,
-    "roi_pct": -14.0,
-    "avg_ev_pct": 22.6,
+    "win_pct": 47.1,
+    "units_risked": 78.5,
+    "units_pl": -8.2,
+    "roi_pct": -10.4,
+    "avg_ev_pct": 22.5,
     "exp_win_pct": 63.5
    }
   ],
   "warned": {
-   "bets": 86,
-   "wins": 45,
-   "losses": 40,
+   "bets": 93,
+   "wins": 50,
+   "losses": 42,
    "pushes": 1,
-   "win_pct": 52.9,
-   "units_risked": 91.5,
-   "units_pl": 1.9,
-   "roi_pct": 2.0,
-   "avg_ev_pct": 39.1,
-   "exp_win_pct": 70.9
+   "win_pct": 54.3,
+   "units_risked": 99.5,
+   "units_pl": 4.5,
+   "roi_pct": 4.5,
+   "avg_ev_pct": 39.5,
+   "exp_win_pct": 71.1
   }
  },
  "previous_rules": {
@@ -353,11 +353,11 @@
    "rmse_margin_model": 13.14,
    "rmse_margin_anch": 12.96,
    "rmse_margin_market": 12.99,
-   "rmse_total_model": 14.14,
-   "rmse_total_anch": 13.67,
+   "rmse_total_model": 14.12,
+   "rmse_total_anch": 13.66,
    "rmse_total_market": 13.63,
    "w_margin": 0.327,
-   "w_total": 0.179
+   "w_total": 0.172
   },
   {
    "season": 2019,
@@ -365,11 +365,11 @@
    "rmse_margin_model": 13.6,
    "rmse_margin_anch": 13.17,
    "rmse_margin_market": 13.06,
-   "rmse_total_model": 13.78,
-   "rmse_total_anch": 13.41,
+   "rmse_total_model": 13.71,
+   "rmse_total_anch": 13.4,
    "rmse_total_market": 13.4,
    "w_margin": 0.32,
-   "w_total": 0.066
+   "w_total": 0.071
   },
   {
    "season": 2020,
@@ -377,11 +377,11 @@
    "rmse_margin_model": 12.73,
    "rmse_margin_anch": 12.65,
    "rmse_margin_market": 12.7,
-   "rmse_total_model": 13.84,
+   "rmse_total_model": 13.86,
    "rmse_total_anch": 13.09,
    "rmse_total_market": 13.08,
    "w_margin": 0.191,
-   "w_total": 0.028
+   "w_total": 0.054
   },
   {
    "season": 2021,
@@ -389,11 +389,11 @@
    "rmse_margin_model": 13.81,
    "rmse_margin_anch": 13.56,
    "rmse_margin_market": 13.55,
-   "rmse_total_model": 13.12,
+   "rmse_total_model": 13.16,
    "rmse_total_anch": 13.29,
    "rmse_total_market": 13.3,
    "w_margin": 0.236,
-   "w_total": 0.009
+   "w_total": 0.03
   },
   {
    "season": 2022,
@@ -401,11 +401,11 @@
    "rmse_margin_model": 11.95,
    "rmse_margin_anch": 11.52,
    "rmse_margin_market": 11.49,
-   "rmse_total_model": 13.34,
+   "rmse_total_model": 13.31,
    "rmse_total_anch": 13.2,
    "rmse_total_market": 13.21,
    "w_margin": 0.205,
-   "w_total": 0.094
+   "w_total": 0.108
   },
   {
    "season": 2023,
@@ -413,11 +413,11 @@
    "rmse_margin_model": 13.5,
    "rmse_margin_anch": 13.2,
    "rmse_margin_market": 13.17,
-   "rmse_total_model": 13.36,
-   "rmse_total_anch": 13.06,
+   "rmse_total_model": 13.23,
+   "rmse_total_anch": 13.04,
    "rmse_total_market": 13.06,
    "w_margin": 0.16,
-   "w_total": 0.111
+   "w_total": 0.129
   },
   {
    "season": 2024,
@@ -426,10 +426,10 @@
    "rmse_margin_anch": 12.69,
    "rmse_margin_market": 12.72,
    "rmse_total_model": 12.84,
-   "rmse_total_anch": 12.59,
+   "rmse_total_anch": 12.58,
    "rmse_total_market": 12.59,
    "w_margin": 0.125,
-   "w_total": 0.1
+   "w_total": 0.14
   },
   {
    "season": 2025,
@@ -437,11 +437,11 @@
    "rmse_margin_model": 12.43,
    "rmse_margin_anch": 12.25,
    "rmse_margin_market": 12.24,
-   "rmse_total_model": 13.32,
-   "rmse_total_anch": 13.22,
+   "rmse_total_model": 13.28,
+   "rmse_total_anch": 13.21,
    "rmse_total_market": 13.24,
    "w_margin": 0.161,
-   "w_total": 0.098
+   "w_total": 0.136
   },
   {
    "season": 2026,
@@ -449,17 +449,17 @@
    "rmse_margin_model": 12.03,
    "rmse_margin_anch": 11.81,
    "rmse_margin_market": 11.82,
-   "rmse_total_model": 13.83,
-   "rmse_total_anch": 13.36,
+   "rmse_total_model": 13.48,
+   "rmse_total_anch": 13.31,
    "rmse_total_market": 13.34,
    "w_margin": 0.154,
-   "w_total": 0.119
+   "w_total": 0.16
   }
  ],
  "accuracy_mean": {
   "rmse_margin_model": 12.984,
   "rmse_margin_market": 12.74,
-  "rmse_total_model": 13.468,
+  "rmse_total_model": 13.439,
   "rmse_total_market": 13.189
  },
  "factor_tests": [
@@ -512,41 +512,40 @@
    "kept": true
   },
   {
+   "factor": "f_precip",
+   "target": "total",
+   "delta_rmse": -0.0155,
+   "kept": true
+  },
+  {
    "factor": "f_npace",
    "target": "total",
-   "delta_rmse": -0.0025,
+   "delta_rmse": -0.0029,
    "kept": true
   },
   {
    "factor": "f_st_sum",
    "target": "total",
-   "delta_rmse": 0.0014,
+   "delta_rmse": -0.0003,
    "kept": false
   },
   {
    "factor": "f_hit_sum",
    "target": "total",
-   "delta_rmse": 0.0143,
+   "delta_rmse": 0.0173,
    "kept": false
   },
   {
    "factor": "f_ref",
    "target": "total",
-   "delta_rmse": 0.0064,
+   "delta_rmse": 0.0066,
    "kept": false
   },
   {
    "factor": "f_inj_sum",
    "target": "total",
-   "delta_rmse": 0.0108,
+   "delta_rmse": 0.0106,
    "kept": false
-  },
-  {
-   "factor": "f_precip",
-   "target": "total",
-   "delta_rmse": null,
-   "kept": false,
-   "note": "rain history not loaded yet (fills on the first refit in GitHub Actions)"
   }
  ],
  "gap_buckets": [
@@ -589,38 +588,38 @@
   {
    "market": "total",
    "gap": "0-1",
-   "games": 553,
-   "model_side_win_pct": 53.2
+   "games": 559,
+   "model_side_win_pct": 53.4
   },
   {
    "market": "total",
    "gap": "1-2",
-   "games": 535,
-   "model_side_win_pct": 49.9
+   "games": 524,
+   "model_side_win_pct": 49.7
   },
   {
    "market": "total",
    "gap": "2-3",
-   "games": 432,
-   "model_side_win_pct": 52.1
+   "games": 430,
+   "model_side_win_pct": 50.1
   },
   {
    "market": "total",
    "gap": "3-4",
-   "games": 301,
-   "model_side_win_pct": 47.0
+   "games": 296,
+   "model_side_win_pct": 49.5
   },
   {
    "market": "total",
    "gap": "4-6",
-   "games": 303,
-   "model_side_win_pct": 55.2
+   "games": 308,
+   "model_side_win_pct": 55.1
   },
   {
    "market": "total",
    "gap": "6+",
-   "games": 103,
-   "model_side_win_pct": 46.1
+   "games": 110,
+   "model_side_win_pct": 49.5
   }
  ],
  "calibration_spread_pure": [
@@ -655,7 +654,152 @@
    "actual": 64.3
   }
  ],
- "tuning": [],
+ "tuning": [
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.711,
+   "rmse_total": 13.536,
+   "score": 1.89186
+  },
+  {
+   "half_life_wk": 20,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.709,
+   "rmse_total": 13.538,
+   "score": 1.89191
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 400,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.704,
+   "rmse_total": 13.543,
+   "score": 1.89204
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 0.85,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.708,
+   "rmse_total": 13.541,
+   "score": 1.89222
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 300,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.704,
+   "rmse_total": 13.547,
+   "score": 1.89245
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 2,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.721,
+   "rmse_total": 13.531,
+   "score": 1.89255
+  },
+  {
+   "half_life_wk": 8,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.717,
+   "rmse_total": 13.537,
+   "score": 1.89278
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.004,
+   "rmse_margin": 12.713,
+   "rmse_total": 13.541,
+   "score": 1.89295
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 1600,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.724,
+   "rmse_total": 13.533,
+   "score": 1.89324
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 0.7,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.708,
+   "rmse_total": 13.55,
+   "score": 1.89355
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 200,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.0,
+   "rmse_margin": 12.707,
+   "rmse_total": 13.555,
+   "score": 1.89416
+  },
+  {
+   "half_life_wk": 12,
+   "lam_off": 75,
+   "lam_def": 150,
+   "k0": 800,
+   "r": 1.0,
+   "luck": 1,
+   "cpoe_w": 0.008,
+   "rmse_margin": 12.716,
+   "rmse_total": 13.548,
+   "score": 1.89441
+  }
+ ],
  "v1": {
   "pure": {
    "all": {
@@ -1217,6 +1361,7 @@
    "f_cold",
    "f_dome",
    "f_proe",
+   "f_precip",
    "f_npace"
   ]
  }
