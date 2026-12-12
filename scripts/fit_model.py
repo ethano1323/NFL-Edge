@@ -1,13 +1,16 @@
-"""One-time / offseason fit + walk-forward backtest.
+"""Refit + walk-forward backtest (v2). Runs monthly from the workflow, or manually.
 
-Run locally or from the workflow ("Run workflow" -> refit = true). Takes ~10-20 minutes.
-Writes:
-  data/fits_static.json  coefficients, rating hyperparameters, outcome distributions
-  data/backtest.json     out-of-sample results 2018-2025 (+ current season to date)
+Steps
+  1. Load nflverse data (2012-current), backfill kickoff rain (Open-Meteo archive, if reachable).
+  2. Tune rating settings on out-of-sample accuracy 2015-2017 (coordinate search).
+  3. Pick extra factors by forward selection on 2015-2019 out-of-sample accuracy.
+  4. Backtest 2018-2025 (+ current season) at closing lines, your thresholds, both modes.
+  5. Fit final coefficients on everything. Writes data/fits_static.json and data/backtest.json.
+
+Flags: --no-tune (reuse current settings), --quick (smaller search).
 """
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import sys
@@ -18,81 +21,32 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
 import nflmodel as M  # noqa: E402
+import pipeline as PL  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-FIRST = 2012          # first pbp season (prior only)
-TUNE = range(2013, 2018)
-TEST = range(2018, 2026)
+FIRST = 2012
+TUNE_TEST = [2015, 2016, 2017]
+SELECT_TEST = [2015, 2016, 2017, 2018, 2019]
+TEST = list(range(2018, 2026))
+HOLDOUT = list(range(2020, 2026))
+LUCK = {0: (False, 1.0), 1: (True, 1.0), 2: (True, 0.5)}   # off / fumbles only / fumbles + half of INTs
 
 
-def week_asof(g: pd.DataFrame) -> pd.Series:
-    return g.groupby(["season", "week"])["gameday"].transform("min")
+def rmse(x):
+    return float(np.sqrt(np.mean(np.square(x))))
 
 
-def compute_features(games, tgp, qbg, rater, teams, params, home_eff, seasons, with_qb=True):
-    idx = {t: i for i, t in enumerate(teams)}
-    rows = []
-    prior = None
-    league_hist = games.dropna(subset=["total"]).sort_values("gameday")
-    for season in seasons:
-        sr = M.SeasonRater(tgp, season, teams, params, prior, home_eff)
-        gs = games[games["season"] == season].copy()
-        gs["asof"] = week_asof(gs)
-        qb_season = qbg[qbg["season"] == season]
-        qb_prev = qbg[qbg["season"] == season - 1]
-        for (wk, asof), grp in gs.groupby(["week", "asof"]):
-            rt = sr.ratings(asof, int(wk))
-            lh = league_hist[league_hist["gameday"] < asof].tail(256)
-            league = float(lh["total"].mean()) if len(lh) else 44.0
-            base = {}
-            for _, g in grp.iterrows():
-                if with_qb:
-                    for side in ("home", "away"):
-                        t = g[f"{side}_team"]
-                        if t not in base:
-                            base[t] = M.qb_baseline(rt, t, qb_season, qb_prev, rater, asof)
-                    qh = rater.rating(g.get("home_qb_id"), asof)[0]
-                    qa = rater.rating(g.get("away_qb_id"), asof)[0]
-                    bh, ba = base[g["home_team"]], base[g["away_team"]]
-                else:
-                    qh = qa = bh = ba = 0.0
-                f = M.game_features(g, rt, idx, qh, qa, bh, ba, league)
-                f.update({"game_id": g["game_id"], "season": season, "week": int(wk),
-                          "game_type": g["game_type"], "result": g["result"], "total": g["total"],
-                          "spread_line": g["spread_line"], "total_line": g["total_line"],
-                          "home_moneyline": g["home_moneyline"], "away_moneyline": g["away_moneyline"],
-                          "home_spread_odds": g["home_spread_odds"], "away_spread_odds": g["away_spread_odds"],
-                          "over_odds": g["over_odds"], "under_odds": g["under_odds"],
-                          "home_team": g["home_team"], "away_team": g["away_team"],
-                          "n_games_h": rt["n_games"][idx[g["home_team"]]],
-                          "n_games_a": rt["n_games"][idx[g["away_team"]]]})
-                rows.append(f)
-        # final ratings of the season become next season's prior
-        end = gs["gameday"].max() + pd.Timedelta(days=1)
-        prior = M.final_prior(sr.ratings(end, 30))
-    return pd.DataFrame(rows), prior
+def season_weights(seasons, test_season, hl=4.0):
+    return 0.5 ** ((test_season - np.asarray(seasons)) / hl)
 
 
-def quick_score(F: pd.DataFrame) -> float:
-    d = F[F["season"].isin(TUNE) & F["result"].notna()]
-    Xm = d[["f_hfa", "f_epa_diff"]].values
-    bm = M.fit_linear(Xm, d["result"].values, np.ones(len(d)), False)
-    rm = d["result"].values - M.predict_linear(bm, Xm, False)
-    Xt = d[["f_epa_sum", "f_pace"]].values
-    bt = M.fit_linear(Xt, d["total"].values, np.ones(len(d)), True)
-    rt_ = d["total"].values - M.predict_linear(bt, Xt, True)
-    return float(np.mean(rm ** 2) / 13.5 ** 2 + np.mean(rt_ ** 2) / 13.5 ** 2)
-
-
-def season_weights(seasons: np.ndarray, test_season: int, hl: float = 4.0) -> np.ndarray:
-    return 0.5 ** ((test_season - seasons) / hl)
-
-
-def walk_forward(F: pd.DataFrame, mfeat: list, tfeat: list, test_seasons) -> pd.DataFrame:
+def walk_forward(F, mfeat, tfeat, test_seasons):
     out = []
     for S in test_seasons:
         tr = F[(F["season"] < S) & F["result"].notna() & (F["season"] >= 2013)]
         te = F[F["season"] == S].copy()
+        if not len(tr) or not len(te):
+            continue
         w = season_weights(tr["season"].values, S)
         bm = M.fit_linear(tr[mfeat].values, tr["result"].values, w, False)
         bt = M.fit_linear(tr[tfeat].values, tr["total"].values, w, True)
@@ -102,51 +56,105 @@ def walk_forward(F: pd.DataFrame, mfeat: list, tfeat: list, test_seasons) -> pd.
     return pd.concat(out)
 
 
-def rmse(x):
-    return float(np.sqrt(np.mean(np.square(x))))
+def oos(F, mfeat, tfeat, seasons):
+    P = walk_forward(F, mfeat, tfeat, seasons)
+    P = P[P["result"].notna()]
+    return rmse(P.result - P.pred_margin), rmse(P.total - P.pred_total)
 
 
-def simulate(P: pd.DataFrame, mpmf, tpmf, mode_col_m, mode_col_t, mode, rules=M.DEFAULT_RULES):
-    """Bet every qualifying side at CLOSING lines/odds (hardest test). Returns bet rows."""
+class Ctx:
+    def __init__(self):
+        t0 = time.time()
+        self.games_all = M.load_games(max_age_h=6)
+        g = self.games_all
+        self.cur = int(g.loc[g["result"].isna() & (g["game_type"] == "REG"), "season"].min()) if g["result"].isna().any() else int(g["season"].max())
+        self.seasons = list(range(FIRST, self.cur + 1))
+        self.games = g[g["season"].isin(self.seasons)].copy()
+        pbp = pd.concat([M.load_pbp(s, max_age_h=None if s < self.cur else 12) for s in self.seasons], ignore_index=True)
+        self.luck = M.luck_constants(pbp)
+        self.tg = {iw: M.team_game_stats(pbp, self.luck, iw) for iw in (1.0, 0.5)}
+        self.qbg = {iw: M.qb_game_stats(pbp, self.luck, iw) for iw in (1.0, 0.5)}
+        del pbp
+        self.teams = sorted(M.TEAM_TZ.keys())
+        self.idx = {t: i for i, t in enumerate(self.teams)}
+        dr = M.load_optional("draft", max_age_h=None)
+        self.draft = {} if dr is None else dr.dropna(subset=["gsis_id"]).groupby("gsis_id")["pick"].min().astype(float).to_dict()
+        snaps = [M.load_optional("snaps", s, max_age_h=None if s < self.cur else 12) for s in range(2013, self.cur + 1)]
+        snaps = pd.concat([s for s in snaps if s is not None and len(s)], ignore_index=True)
+        self.inj = M.injury_table(snaps, self.games)
+        self.elo, _ = M.elo_table(g[g["season"] >= 2006])
+        self.ref = M.referee_table(g[g["season"] >= 2006])
+        try:
+            import weather_backfill
+            self.weather = weather_backfill.backfill(self.games_all)
+        except Exception as e:  # noqa: BLE001
+            print("WARN weather backfill skipped:", e)
+            self.weather = M.load_weather_hist()
+        self.extras = PL.extras_lookup(self.elo, self.ref, self.inj, self.weather)
+        print(f"Loaded in {time.time()-t0:.0f}s; luck={self.luck}; draft picks={len(self.draft)}; "
+              f"injury rows={len(self.inj)}; weather games={len(self.weather)}")
+
+    def features(self, params, seasons, last_season=None):
+        luck_on, iw = LUCK[params["luck"]]
+        tgp = M.prep_team_games(self.tg[iw], luck_on)
+        home_eff = M.estimate_home_eff(tgp[tgp["season"] < 2018])
+        upto = last_season or max(seasons)
+        games = self.games[self.games["season"] <= upto]
+        rts, prior = PL.ratings_by_week(tgp, games, list(range(FIRST, upto + 1)), self.teams, params, home_eff)
+        qadj = PL.adjust_qb(self.qbg[iw], rts, self.idx, games)
+        rater = M.QBRater(qadj, 365, 300, params["cpoe_w"], self.draft)
+        F = PL.features_for_games(games, rts, qadj, rater, self.teams, self.extras, seasons, self.games_all)
+        return F, {"home_eff": home_eff, "rater": rater, "rts": rts, "prior": prior}
+
+
+def simulate(P, mpmf, tpmf, rules):
+    """Rule set at CLOSING lines/odds: one decision per side using both legs (pure + anchored)."""
     bets = []
     for _, g in P.iterrows():
         if pd.isna(g["result"]) or pd.isna(g["spread_line"]):
             continue
-        mu, mt = g[mode_col_m], g[mode_col_t]
-        offers = []
+        mu, mt, am, at = g["pred_margin"], g["pred_total"], g["anch_margin"], g["anch_total"]
         hs = -g["spread_line"]
-        offers.append(("spread", "home", hs, g["home_spread_odds"] if pd.notna(g["home_spread_odds"]) else -110, mu + hs))
-        offers.append(("spread", "away", -hs, g["away_spread_odds"] if pd.notna(g["away_spread_odds"]) else -110, -mu - hs))
+        offers = [("spread", "home", hs, g["home_spread_odds"]), ("spread", "away", -hs, g["away_spread_odds"])]
         if pd.notna(g["total_line"]):
-            offers.append(("total", "over", g["total_line"], g["over_odds"] if pd.notna(g["over_odds"]) else -110, mt - g["total_line"]))
-            offers.append(("total", "under", g["total_line"], g["under_odds"] if pd.notna(g["under_odds"]) else -110, g["total_line"] - mt))
+            offers += [("total", "over", g["total_line"], g["over_odds"]), ("total", "under", g["total_line"], g["under_odds"])]
         if pd.notna(g["home_moneyline"]) and pd.notna(g["away_moneyline"]):
-            offers.append(("ml", "home", 0.0, g["home_moneyline"], mu + hs))
-            offers.append(("ml", "away", 0.0, g["away_moneyline"], -mu - hs))
-        for mk, side, pt, price, gap in offers:
+            offers += [("ml", "home", 0.0, g["home_moneyline"]), ("ml", "away", 0.0, g["away_moneyline"])]
+        for mk, side, pt, price in offers:
+            price = -110.0 if pd.isna(price) else float(price)
             pw, pp = M.side_probs(mk, side, pt, mu, mt, mpmf, tpmf)
-            e = M.ev(pw, pp, price)
-            t = M.tier(mode, mk, None if mk == "ml" else gap, e, spread_gap=gap, rules=rules)
+            ev_p = M.ev(pw, pp, price)
+            ev_a = None
+            if pd.notna(am):
+                a, q = M.side_probs(mk, side, pt, am, at, mpmf, tpmf)
+                ev_a = M.ev(a, q, price)
+            ms = mu if side == "home" else -mu
+            gap = sgap = None
+            if mk == "spread":
+                gap = ms + pt
+            elif mk == "total":
+                gap = (mt - pt) if side == "over" else (pt - mt)
+            else:
+                sgap = ms + (hs if side == "home" else -hs)
+            t, modes = M.side_tier(mk, gap, ev_p, ev_a, ev_a, sgap, rules)
             if t == 0:
                 continue
-            # grade
             if mk in ("spread", "ml"):
-                m = g["result"] if side == "home" else -g["result"]
-                v = m + (pt if mk == "spread" else 0)
+                v = (g["result"] if side == "home" else -g["result"]) + (pt if mk == "spread" else 0)
             else:
                 v = (g["total"] - pt) if side == "over" else (pt - g["total"])
             units = rules["units"][t - 1]
             res = 1 if v > 0 else (0 if v == 0 else -1)
             pl = units * (M.am_to_dec(price) - 1) if res == 1 else (0.0 if res == 0 else -units)
-            warn = mk != "ml" and gap > rules["warn"].get(mk, 99)
-            bets.append({"season": g["season"], "week": g["week"], "game_id": g["game_id"], "market": mk,
-                         "side": side, "gap": gap, "ev": e, "p": pw, "tier": t, "units": units,
-                         "res": res, "pl": pl, "warn": warn})
+            bets.append({"season": g["season"], "week": g["week"], "market": mk, "side": side, "gap": gap, "ev": ev_p,
+                         "cal": ev_a, "p": pw, "tier": t, "units": units, "res": res, "pl": pl,
+                         "modes": "both" if len(modes) == 2 else modes[0],
+                         "warn": gap is not None and mk != "ml" and gap > rules["warn"].get(mk, 99)})
     return pd.DataFrame(bets)
 
 
-def summarize(b: pd.DataFrame) -> dict:
-    if not len(b):
+def summarize(b):
+    if b is None or not len(b):
         return {"bets": 0}
     dec = b[b["res"] != 0]
     return {"bets": int(len(b)), "wins": int((b.res == 1).sum()), "losses": int((b.res == -1).sum()),
@@ -154,87 +162,103 @@ def summarize(b: pd.DataFrame) -> dict:
             "win_pct": round(float((dec.res == 1).mean()) * 100, 1) if len(dec) else None,
             "units_risked": round(float(b.units.sum()), 1), "units_pl": round(float(b.pl.sum()), 1),
             "roi_pct": round(float(b.pl.sum() / b.units.sum()) * 100, 1),
-            "avg_ev_pct": round(float(b.ev.mean()) * 100, 1),
-            "exp_win_pct": round(float(b.p.mean()) * 100, 1)}
+            "avg_ev_pct": round(float(b.ev.mean()) * 100, 1), "exp_win_pct": round(float(b.p.mean()) * 100, 1)}
+
+
+def by(b, keys):
+    if not len(b):
+        return []
+    return [{**dict(zip(keys, k if isinstance(k, tuple) else (k,))), **summarize(x)} for k, x in b.groupby(keys)]
 
 
 def main():
     t0 = time.time()
-    games = M.load_games(max_age_h=12)
-    cur_season = int(games.loc[games["result"].isna() & (games["game_type"] == "REG"), "season"].min()
-                     if games["result"].isna().any() else games["season"].max())
-    seasons = list(range(FIRST, cur_season + 1))
-    games = games[games["season"].isin(seasons)].copy()
-    pbps = [M.load_pbp(s, max_age_h=None if s < cur_season else 12) for s in seasons]
-    pbp = pd.concat(pbps, ignore_index=True)
-    tg = M.team_game_stats(pbp)
-    qbg = M.qb_game_stats(pbp)
-    del pbp, pbps
-    tgp = M.prep_team_games(tg)
-    teams = sorted(set(games["home_team"]) | set(games["away_team"]))
-    home_eff = M.estimate_home_eff(tgp[tgp["season"] < 2018])
-    rater = M.QBRater(qbg)
-    print(f"Loaded in {time.time()-t0:.0f}s. QB prior p0={rater.p0:.3f}, home_eff={home_eff}")
+    C = Ctx()
+    fits_path = os.path.join(ROOT, "data", "fits_static.json")
+    old_fits = json.load(open(fits_path)) if os.path.exists(fits_path) else {}
+    old_bt = json.load(open(os.path.join(ROOT, "data", "backtest.json"))) if os.path.exists(os.path.join(ROOT, "data", "backtest.json")) else {}
 
-    # ---------- 1. tune rating hyperparameters on 2013-2017 only ----------
-    grid = {"half_life_wk": [5, 10, 25], "lam": [150, 400, 1000], "k0": [400, 1200, 3000], "r": [0.6, 0.85]}
-    old = os.path.join(ROOT, "data", "fits_static.json")
-    if "--no-tune" in sys.argv and os.path.exists(old):
-        grid = {k: [v] for k, v in json.load(open(old))["params"].items()}
-    best = None
-    tune_games = games[games["season"] <= max(TUNE)]
-    scores = []
-    for combo in itertools.product(*grid.values()):
-        params = dict(zip(grid.keys(), combo))
-        F, _ = compute_features(tune_games, tgp, qbg, rater, teams, params, home_eff,
-                                range(FIRST, max(TUNE) + 1), with_qb=False)
-        sc = quick_score(F)
-        scores.append({**params, "score": round(sc, 5)})
-        if best is None or sc < best[0]:
-            best = (sc, params)
-        print(params, round(sc, 5), f"{time.time()-t0:.0f}s")
-    params = best[1]
-    print("BEST", params)
+    # ---------- 1. tune rating settings (out-of-sample 2015-2017) ----------
+    params = {"half_life_wk": 10, "lam_off": 150, "lam_def": 150, "k0": 400, "r": 0.85, "luck": 2, "cpoe_w": 0.004}
+    if old_fits.get("params", {}).get("lam_off") is not None:
+        params.update({k: v for k, v in old_fits["params"].items() if k in params})
+    grid = {"half_life_wk": [5, 8, 12, 20], "lam_off": [75, 150, 300, 600], "lam_def": [75, 150, 300, 600],
+            "k0": [200, 400, 800, 1600], "r": [0.7, 0.85, 1.0], "luck": [0, 1, 2], "cpoe_w": [0.0, 0.004, 0.008]}
+    allm = M.MARGIN_BASE + M.MARGIN_OPTIONAL
+    allt = M.TOTAL_BASE + [f for f in M.TOTAL_OPTIONAL if f != "f_precip"]
+    tune_log = []
 
-    # ---------- 2. features for every game 2012-current with the tuned params ----------
-    F, last_prior = compute_features(games, tgp, qbg, rater, teams, params, home_eff, seasons, with_qb=True)
-    F.to_parquet(os.path.join(M.CACHE, "features.parquet"))
-    print(f"Features: {len(F)} games, {time.time()-t0:.0f}s")
+    def score(p):
+        F, _ = C.features(p, list(range(2013, max(TUNE_TEST) + 1)))
+        rm, rt_ = oos(F, allm, allt, TUNE_TEST)
+        s = (rm / 13.5) ** 2 + (rt_ / 13.5) ** 2
+        tune_log.append({**p, "rmse_margin": round(rm, 3), "rmse_total": round(rt_, 3), "score": round(s, 5)})
+        print(p, round(rm, 3), round(rt_, 3), f"{time.time()-t0:.0f}s", flush=True)
+        return s
 
-    # ---------- 3. factor tests (out-of-sample 2018-2025) ----------
+    if "--no-tune" not in sys.argv:
+        best = score(params)
+        rounds = 1 if "--quick" in sys.argv else 2
+        for _ in range(rounds):
+            improved = False
+            for k, vals in grid.items():
+                for v in vals:
+                    if v == params[k]:
+                        continue
+                    p = {**params, k: v}
+                    s = score(p)
+                    if s < best - 1e-6:
+                        best, params, improved = s, p, True
+            if not improved:
+                break
+    print("PARAMS", params)
+
+    # ---------- 2. features for every game ----------
+    F, aux = C.features(params, list(range(2013, C.cur + 1)), C.cur)
+    os.makedirs(M.CACHE, exist_ok=True)
+    F.to_parquet(os.path.join(M.CACHE, "features_v2.parquet"))
+    print(f"Features {len(F)} games, {time.time()-t0:.0f}s")
+
+    # ---------- 3. forward selection of extra factors (2015-2019 out-of-sample) ----------
+    has_precip = sum(1 for v in C.weather.values() if v is not None) > 1000
+    m_opt = list(M.MARGIN_OPTIONAL)
+    t_opt = [f for f in M.TOTAL_OPTIONAL if f != "f_precip" or has_precip]
     tests = []
-    base_m, base_t = M.MARGIN_BASE, M.TOTAL_BASE
-    P0 = walk_forward(F, base_m, base_t, TEST)
-    P0 = P0[P0["result"].notna()]
-    r0m, r0t = rmse(P0.result - P0.pred_margin), rmse(P0.total - P0.pred_total)
-    tests.append({"factor": "Base (EPA + HFA)", "target": "both", "rmse_margin": round(r0m, 3), "rmse_total": round(r0t, 3)})
-    keep_m, keep_t = [], []
-    for f in M.MARGIN_OPTIONAL:
-        P = walk_forward(F, base_m + [f], base_t, TEST); P = P[P["result"].notna()]
-        d = rmse(P.result - P.pred_margin) - r0m
-        tests.append({"factor": f, "target": "margin", "delta_rmse": round(d, 4)})
-        if d < 0:
-            keep_m.append(f)
-    for f in M.TOTAL_OPTIONAL:
-        P = walk_forward(F, base_m, base_t + [f], TEST); P = P[P["result"].notna()]
-        d = rmse(P.total - P.pred_total) - r0t
-        tests.append({"factor": f, "target": "total", "delta_rmse": round(d, 4)})
-        if d < 0:
-            keep_t.append(f)
-    # HFA check: margin model without the HFA term
-    P = walk_forward(F, ["f_epa_diff"], base_t, TEST); P = P[P["result"].notna()]
-    tests.append({"factor": "f_hfa", "target": "margin", "delta_rmse": round(r0m - rmse(P.result - P.pred_margin), 4),
-                  "note": "removing it changes RMSE by -delta"})
-    mfeat, tfeat = base_m + keep_m, base_t + keep_t
-    print("Kept margin:", mfeat, "total:", tfeat)
+    mfeat, tfeat = list(M.MARGIN_BASE), list(M.TOTAL_BASE)
+    base_m, base_t = oos(F, mfeat, tfeat, SELECT_TEST)
+    tests.append({"factor": "v1 factors", "target": "both", "rmse_margin": round(base_m, 3), "rmse_total": round(base_t, 3)})
+    for target, opts, cur in (("margin", m_opt, mfeat), ("total", t_opt, tfeat)):
+        best = base_m if target == "margin" else base_t
+        while True:
+            trial = {}
+            for f in opts:
+                if f in cur:
+                    continue
+                mm = cur + [f] if target == "margin" else mfeat
+                tt = cur + [f] if target == "total" else tfeat
+                r = oos(F, mm, tt, SELECT_TEST)[0 if target == "margin" else 1]
+                trial[f] = r
+            if not trial:
+                break
+            f, r = min(trial.items(), key=lambda x: x[1])
+            if r < best - 0.002:
+                tests.append({"factor": f, "target": target, "delta_rmse": round(r - best, 4), "kept": True})
+                cur.append(f)
+                best = r
+            else:
+                for f2, r2 in trial.items():
+                    tests.append({"factor": f2, "target": target, "delta_rmse": round(r2 - best, 4), "kept": False})
+                break
+    if not has_precip:
+        tests.append({"factor": "f_precip", "target": "total", "delta_rmse": None, "kept": False,
+                      "note": "rain history not loaded yet (fills on the first refit in GitHub Actions)"})
+    print("Selected margin:", mfeat, "total:", tfeat)
 
-    # ---------- 4. final walk-forward with selected features (2015-current) ----------
-    P = walk_forward(F, mfeat, tfeat, range(2015, cur_season + 1))
-    # market-anchored weight, fitted only on earlier seasons' OOS predictions
-    P["anch_margin"] = np.nan
-    P["anch_total"] = np.nan
+    # ---------- 4. walk-forward predictions + anchored weights ----------
+    P = walk_forward(F, mfeat, tfeat, range(2015, C.cur + 1))
+    P["anch_margin"] = np.nan; P["anch_total"] = np.nan
     wts = {}
-    for S in range(2018, cur_season + 1):
+    for S in range(2018, C.cur + 1):
         h = P[(P["season"] < S) & P["result"].notna()]
         xm = (h.pred_margin - h.spread_line).values; ym = (h.result - h.spread_line).values
         xt = (h.pred_total - h.total_line).values; yt = (h.total - h.total_line).values
@@ -245,18 +269,26 @@ def main():
         P.loc[m, "anch_margin"] = P.loc[m, "spread_line"] + wm * (P.loc[m, "pred_margin"] - P.loc[m, "spread_line"])
         P.loc[m, "anch_total"] = P.loc[m, "total_line"] + wt * (P.loc[m, "pred_total"] - P.loc[m, "total_line"])
 
-    # ---------- 5. distributions (built only from seasons before the test season for the backtest) ----------
-    hist = M.load_games(max_age_h=12)
-    hist = hist[(hist["season"] >= 2006)]
-    BT = P[P["season"].isin(list(TEST) + [cur_season]) & P["result"].notna()].copy()
-    bets_pure, bets_anch = [], []
+    # ---------- 5. betting backtest at closing lines ----------
+    hist = C.games_all[C.games_all["season"] >= 2006]
+    BT = P[P["season"] >= 2018].copy()
+    BT = BT[BT["result"].notna()]
+    res = []
     for S in sorted(BT["season"].unique()):
         hh = hist[hist["season"] < S]
         mp, tp = M.build_margin_pmf(hh), M.build_total_pmf(hh)
-        sub = BT[BT["season"] == S]
-        bets_pure.append(simulate(sub, mp, tp, "pred_margin", "pred_total", "pure"))
-        bets_anch.append(simulate(sub, mp, tp, "anch_margin", "anch_total", "anchored"))
-    bp = pd.concat(bets_pure); ba = pd.concat(bets_anch)
+        res.append(simulate(BT[BT["season"] == S], mp, tp, M.DEFAULT_RULES))
+    res = pd.concat(res) if res else pd.DataFrame()
+    tsel = lambda b, ss: b[b["season"].isin(ss)] if len(b) else b  # noqa: E731
+    nweeks = BT[BT["season"].isin(TEST)].groupby(["season", "week"]).ngroups
+
+    def block(b):
+        t = tsel(b, TEST)
+        return {"all": summarize(t), "chosen_2018_21": summarize(tsel(b, [2018, 2019, 2020, 2021])),
+                "check_2022_25": summarize(tsel(b, [2022, 2023, 2024, 2025])),
+                "per_week": round(len(t) / max(nweeks, 1), 1),
+                "by_market": by(t, ["market"]), "by_tier": by(t, ["tier"]), "by_modes": by(t, ["modes"]),
+                "by_season": by(b, ["season"]), "warned": summarize(t[t["warn"]]) if len(t) else {"bets": 0}}
 
     acc = []
     for S in sorted(BT["season"].unique()):
@@ -269,61 +301,49 @@ def main():
                     "rmse_total_anch": round(rmse(s.total - s.anch_total), 2),
                     "rmse_total_market": round(rmse(s.total - s.total_line), 2),
                     "w_margin": round(wts[S][0], 3), "w_total": round(wts[S][1], 3)})
-
-    def by(b, keys):
-        return [{**dict(zip(keys, k if isinstance(k, tuple) else (k,))), **summarize(x)} for k, x in b.groupby(keys)]
-
-    test_only = lambda b: b[b["season"].isin(list(TEST))]  # noqa: E731
-    backtest = {
-        "built": M.utcnow(), "test_seasons": f"{min(TEST)}-{max(TEST)}", "current_season": cur_season,
-        "note": "Bets placed at CLOSING lines and odds from nflverse (hardest test). Live bets are made earlier in the week at the best available price.",
-        "accuracy": acc, "factor_tests": tests,
-        "pure": {"all": summarize(test_only(bp)), "by_market": by(test_only(bp), ["market"]),
-                 "by_tier": by(test_only(bp), ["tier"]), "by_season": by(bp, ["season"]),
-                 "warned": summarize(test_only(bp)[test_only(bp)["warn"]]),
-                 "not_warned": summarize(test_only(bp)[~test_only(bp)["warn"]])},
-        "anchored": {"all": summarize(test_only(ba)), "by_market": by(test_only(ba), ["market"]),
-                     "by_tier": by(test_only(ba), ["tier"]), "by_season": by(ba, ["season"])},
-        "tuning": sorted(scores, key=lambda x: x["score"])[:10],
-    }
-    nweeks = BT[BT["season"].isin(list(TEST))].groupby(["season", "week"]).ngroups
-    backtest["pure"]["per_week"] = round(len(test_only(bp)) / nweeks, 1)
-    backtest["anchored"]["per_week"] = round(len(test_only(ba)) / nweeks, 1)
+    tb = BT[BT["season"].isin(TEST)]
     gb = []
-    tb = BT[BT["season"].isin(list(TEST))]
-    for col, res, line, name in (("pred_margin", "result", "spread_line", "spread"), ("pred_total", "total", "total_line", "total")):
+    for col, r_, line, name in (("pred_margin", "result", "spread_line", "spread"), ("pred_total", "total", "total_line", "total")):
         gap = tb[col] - tb[line]
         for lo, hi in ((0, 1), (1, 2), (2, 3), (3, 4), (4, 6), (6, 99)):
             d = tb[gap.abs().between(lo, hi, inclusive="left")]
-            gg = (d[col] - d[line])
-            v = (d[res] - d[line]) * np.sign(gg)
+            v = (d[r_] - d[line]) * np.sign(d[col] - d[line])
             v = v[v != 0]
             gb.append({"market": name, "gap": f"{lo}-{hi}" if hi < 99 else f"{lo}+", "games": int(len(d)),
                        "model_side_win_pct": round(float((v > 0).mean()) * 100, 1) if len(v) else None})
-    backtest["gap_buckets"] = gb
-    # calibration of the pure model's spread probabilities
-    sp = test_only(bp)[test_only(bp)["market"] == "spread"]
-    if len(sp):
-        sp = sp[sp.res != 0]
-        bins = pd.cut(sp["p"], [0.5, 0.55, 0.6, 0.65, 0.7, 1.0])
-        backtest["calibration_spread_pure"] = [
-            {"bucket": str(k), "bets": int(len(x)), "model_p": round(float(x.p.mean()) * 100, 1),
-             "actual": round(float((x.res == 1).mean()) * 100, 1)} for k, x in sp.groupby(bins, observed=True)]
+    cal = old_bt.get("calibration_spread_pure", [])
+    mean_acc = lambda k: round(float(np.mean([a[k] for a in acc if a["season"] in TEST])), 3)  # noqa: E731
+    v1 = old_bt if old_bt.get("version") is None else old_bt.get("v1", {})
+    backtest = {
+        "version": 2, "built": M.utcnow(), "test_seasons": f"{min(TEST)}-{max(TEST)}", "current_season": C.cur,
+        "note": "Bets placed at CLOSING lines and odds from nflverse - close to how you bet (just before kickoff).",
+        "rules": M.DEFAULT_RULES, "rules_result": block(res),
+        "previous_rules": old_bt.get("previous_rules") or ({"pure": old_bt["pure"].get("all"), "anchored": old_bt["anchored"].get("all"),
+                                                             "label": "v2 with your original thresholds"} if old_bt.get("pure") else None),
+        "accuracy": acc, "accuracy_mean": {k: mean_acc(k) for k in ("rmse_margin_model", "rmse_margin_market", "rmse_total_model", "rmse_total_market")},
+        "factor_tests": tests, "gap_buckets": gb, "calibration_spread_pure": cal,
+        "tuning": sorted(tune_log, key=lambda x: x["score"])[:12],
+        "v1": {k: v1.get(k) for k in ("pure", "anchored", "accuracy")} if v1 else {},
+        "selected": {"margin": mfeat, "total": tfeat},
+    }
 
-    # ---------- 6. final fit on everything up to the current season ----------
-    tr = F[(F["result"].notna()) & (F["season"] >= 2013)]
-    w = season_weights(tr["season"].values, cur_season + (0 if (F["season"] == cur_season).any() else 1))
+    # ---------- 6. final fit ----------
+    tr = F[F["result"].notna() & (F["season"] >= 2013)]
+    w = season_weights(tr["season"].values, C.cur)
     bm = M.fit_linear(tr[mfeat].values, tr["result"].values, w, False)
     bt = M.fit_linear(tr[tfeat].values, tr["total"].values, w, True)
-    h = P[P["result"].notna() & (P["season"] < cur_season)]
+    h = P[P["result"].notna() & (P["season"] < C.cur)]
     xm = (h.pred_margin - h.spread_line).values; ym = (h.result - h.spread_line).values
     xt = (h.pred_total - h.total_line).values; yt = (h.total - h.total_line).values
     wm = float(np.clip((xm * ym).sum() / (xm * xm).sum(), 0, 1))
     wt = float(np.clip((xt * yt).sum() / (xt * xt).sum(), 0, 1))
-    hist_all = hist[hist["season"] < cur_season]
+    hist_all = hist[hist["season"] < C.cur]
+    rater = aux["rater"]
     fits = {
-        "built": M.utcnow(), "trained_through": int(tr["season"].max()),
-        "params": params, "home_eff": home_eff, "qb": {"half_life_days": rater.hl, "k": rater.k, "p0": rater.p0},
+        "version": 2, "built": M.utcnow(), "trained_through": int(tr["season"].max()),
+        "params": params, "home_eff": aux["home_eff"], "luck": C.luck, "luck_mode": params["luck"],
+        "qb": {"half_life_days": rater.hl, "k": rater.k, "cpoe_w": rater.cw, "kc": rater.kc, "prior": rater.prior},
+        "elo": {"k": 20, "hfa": 48, "revert": 1 / 3}, "inj": {"min_share": 0.6}, "ref": {"k": 30},
         "margin": {"features": mfeat, "beta": [float(x) for x in bm]},
         "total": {"features": tfeat, "beta": [float(x) for x in bt]},
         "anchor": {"w_margin": wm, "w_total": wt},
@@ -333,12 +353,13 @@ def main():
                 "margin": np.round(M.build_margin_pmf(hist_all), 6).tolist(),
                 "total": np.round(M.build_total_pmf(hist_all), 6).tolist()},
     }
-    os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
-    with open(os.path.join(ROOT, "data", "fits_static.json"), "w") as f:
+    with open(fits_path, "w") as f:
         json.dump(fits, f)
     with open(os.path.join(ROOT, "data", "backtest.json"), "w") as f:
         json.dump(backtest, f, indent=1, default=float)
-    print(json.dumps({k: backtest[k] for k in ("pure", "anchored")}, indent=1, default=float)[:4000])
+    print(json.dumps({"params": params, "selected": backtest["selected"], "acc": backtest["accuracy_mean"],
+                      "rules": {k: backtest["rules_result"][k] for k in ("all", "chosen_2018_21", "check_2022_25", "per_week", "by_market", "by_modes")}},
+                     indent=1, default=float))
     print(f"Done in {time.time()-t0:.0f}s")
 
 
