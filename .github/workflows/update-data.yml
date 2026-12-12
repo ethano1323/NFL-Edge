@@ -1,0 +1,83 @@
+name: Update model data
+
+on:
+  schedule:
+    # Odds pulls (UTC). 6 credits each -> about 130 of 500 free credits a month.
+    - cron: "17 15 * * 2"   # Tue 10:17 ET  opening lines
+    - cron: "17 17 * * 4"   # Thu 12:17 ET  before Thursday night
+    - cron: "17 15 * * 6"   # Sat 10:17 ET
+    - cron: "43 13 * * 0"   # Sun  8:43 ET  before the early games
+    - cron: "17 20 * * 1"   # Mon  3:17 ET  before Monday night
+    # Data-only refreshes (injury reports, QB status, results) - no odds credits
+    - cron: "37 23 * * 3"   # Wed
+    - cron: "37 23 * * 5"   # Fri (final injury report)
+  workflow_dispatch:
+    inputs:
+      pull_odds:
+        description: "Pull odds this run (6 credits)"
+        type: boolean
+        default: true
+      refit:
+        description: "Refit the model + backtest first (offseason; ~5-10 min)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check repo layout
+        run: |
+          for f in index.html requirements.txt scripts/nflmodel.py scripts/build_data.py scripts/fit_model.py data/fits_static.json data/backtest.json; do
+            if [ ! -f "$f" ]; then echo "::error::Missing $f - upload it at exactly this path (see README > Repo layout)"; exit 1; fi
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Cache past-season play-by-play
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: nflverse-${{ github.run_id }}
+          restore-keys: nflverse-
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Refit model (manual only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refit }}
+        run: python scripts/fit_model.py
+
+      - name: Build data/data.json
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ALERT_MODES: ${{ vars.ALERT_MODES }}
+          ALERT_MIN_UNITS: ${{ vars.ALERT_MIN_UNITS }}
+          ALERT_PURE_ML: ${{ vars.ALERT_PURE_ML }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          PULL_ODDS: ${{ (github.event_name == 'workflow_dispatch' && inputs.pull_odds) && '1' || (contains(fromJSON('["17 15 * * 2","17 17 * * 4","17 15 * * 6","43 13 * * 0","17 20 * * 1"]'), github.event.schedule) && '1' || '0') }}
+        run: python scripts/build_data.py
+
+      - name: Commit updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update model data $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git pull --rebase origin ${{ github.ref_name }} || true
+          git push
