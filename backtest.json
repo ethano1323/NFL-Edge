@@ -1,0 +1,720 @@
+{
+ "built": "2026-12-11T23:09:39Z",
+ "test_seasons": "2018-2025",
+ "current_season": 2026,
+ "note": "Bets placed at CLOSING lines and odds from nflverse (hardest test). Live bets are made earlier in the week at the best available price.",
+ "accuracy": [
+  {
+   "season": 2018,
+   "games": 267,
+   "rmse_margin_model": 13.44,
+   "rmse_margin_anch": 13.02,
+   "rmse_margin_market": 12.99,
+   "rmse_total_model": 14.17,
+   "rmse_total_anch": 13.64,
+   "rmse_total_market": 13.63,
+   "w_margin": 0.24,
+   "w_total": 0.027
+  },
+  {
+   "season": 2019,
+   "games": 267,
+   "rmse_margin_model": 14.02,
+   "rmse_margin_anch": 13.16,
+   "rmse_margin_market": 13.06,
+   "rmse_total_model": 13.63,
+   "rmse_total_anch": 13.4,
+   "rmse_total_market": 13.4,
+   "w_margin": 0.172,
+   "w_total": 0.0
+  },
+  {
+   "season": 2020,
+   "games": 269,
+   "rmse_margin_model": 12.93,
+   "rmse_margin_anch": 12.69,
+   "rmse_margin_market": 12.7,
+   "rmse_total_model": 13.79,
+   "rmse_total_anch": 13.08,
+   "rmse_total_market": 13.08,
+   "w_margin": 0.016,
+   "w_total": 0.0
+  },
+  {
+   "season": 2021,
+   "games": 285,
+   "rmse_margin_model": 14.45,
+   "rmse_margin_anch": 13.57,
+   "rmse_margin_market": 13.55,
+   "rmse_total_model": 13.2,
+   "rmse_total_anch": 13.3,
+   "rmse_total_market": 13.3,
+   "w_margin": 0.046,
+   "w_total": 0.0
+  },
+  {
+   "season": 2022,
+   "games": 284,
+   "rmse_margin_model": 11.85,
+   "rmse_margin_anch": 11.49,
+   "rmse_margin_market": 11.49,
+   "rmse_total_model": 13.45,
+   "rmse_total_anch": 13.21,
+   "rmse_total_market": 13.21,
+   "w_margin": 0.0,
+   "w_total": 0.057
+  },
+  {
+   "season": 2023,
+   "games": 285,
+   "rmse_margin_model": 13.65,
+   "rmse_margin_anch": 13.17,
+   "rmse_margin_market": 13.17,
+   "rmse_total_model": 13.43,
+   "rmse_total_anch": 13.06,
+   "rmse_total_market": 13.06,
+   "w_margin": 0.0,
+   "w_total": 0.066
+  },
+  {
+   "season": 2024,
+   "games": 285,
+   "rmse_margin_model": 13.03,
+   "rmse_margin_anch": 12.72,
+   "rmse_margin_market": 12.72,
+   "rmse_total_model": 12.88,
+   "rmse_total_anch": 12.59,
+   "rmse_total_market": 12.59,
+   "w_margin": 0.0,
+   "w_total": 0.053
+  },
+  {
+   "season": 2025,
+   "games": 285,
+   "rmse_margin_model": 12.62,
+   "rmse_margin_anch": 12.24,
+   "rmse_margin_market": 12.24,
+   "rmse_total_model": 13.31,
+   "rmse_total_anch": 13.23,
+   "rmse_total_market": 13.24,
+   "w_margin": 0.0,
+   "w_total": 0.051
+  },
+  {
+   "season": 2026,
+   "games": 194,
+   "rmse_margin_model": 12.3,
+   "rmse_margin_anch": 11.82,
+   "rmse_margin_market": 11.82,
+   "rmse_total_model": 13.77,
+   "rmse_total_anch": 13.35,
+   "rmse_total_market": 13.34,
+   "w_margin": 0.0,
+   "w_total": 0.078
+  }
+ ],
+ "factor_tests": [
+  {
+   "factor": "Base (EPA + HFA)",
+   "target": "both",
+   "rmse_margin": 13.369,
+   "rmse_total": 13.72
+  },
+  {
+   "factor": "f_qb_diff",
+   "target": "margin",
+   "delta_rmse": -0.099
+  },
+  {
+   "factor": "f_rest",
+   "target": "margin",
+   "delta_rmse": -0.0035
+  },
+  {
+   "factor": "f_tz",
+   "target": "margin",
+   "delta_rmse": 0.0024
+  },
+  {
+   "factor": "f_qb_sum",
+   "target": "total",
+   "delta_rmse": -0.0928
+  },
+  {
+   "factor": "f_pace",
+   "target": "total",
+   "delta_rmse": -0.0484
+  },
+  {
+   "factor": "f_proe",
+   "target": "total",
+   "delta_rmse": 0.0556
+  },
+  {
+   "factor": "f_wind",
+   "target": "total",
+   "delta_rmse": -0.0547
+  },
+  {
+   "factor": "f_cold",
+   "target": "total",
+   "delta_rmse": -0.0184
+  },
+  {
+   "factor": "f_dome",
+   "target": "total",
+   "delta_rmse": -0.0689
+  },
+  {
+   "factor": "f_hfa",
+   "target": "margin",
+   "delta_rmse": -0.0743,
+   "note": "removing it changes RMSE by -delta"
+  }
+ ],
+ "pure": {
+  "all": {
+   "bets": 3387,
+   "wins": 1524,
+   "losses": 1822,
+   "pushes": 41,
+   "win_pct": 45.5,
+   "units_risked": 3992.5,
+   "units_pl": -258.9,
+   "roi_pct": -6.5,
+   "avg_ev_pct": 23.9,
+   "exp_win_pct": 57.5
+  },
+  "by_market": [
+   {
+    "market": "ml",
+    "bets": 1067,
+    "wins": 377,
+    "losses": 685,
+    "pushes": 5,
+    "win_pct": 35.5,
+    "units_risked": 1289.5,
+    "units_pl": -165.9,
+    "roi_pct": -12.9,
+    "avg_ev_pct": 33.4,
+    "exp_win_pct": 49.7
+   },
+   {
+    "market": "spread",
+    "bets": 1114,
+    "wins": 537,
+    "losses": 553,
+    "pushes": 24,
+    "win_pct": 49.3,
+    "units_risked": 1338.0,
+    "units_pl": -72.8,
+    "roi_pct": -5.4,
+    "avg_ev_pct": 20.3,
+    "exp_win_pct": 61.4
+   },
+   {
+    "market": "total",
+    "bets": 1206,
+    "wins": 610,
+    "losses": 584,
+    "pushes": 12,
+    "win_pct": 51.1,
+    "units_risked": 1365.0,
+    "units_pl": -20.2,
+    "roi_pct": -1.5,
+    "avg_ev_pct": 18.8,
+    "exp_win_pct": 60.7
+   }
+  ],
+  "by_tier": [
+   {
+    "tier": 1,
+    "bets": 2176,
+    "wins": 1022,
+    "losses": 1127,
+    "pushes": 27,
+    "win_pct": 47.6,
+    "units_risked": 2176.0,
+    "units_pl": -55.5,
+    "roi_pct": -2.6,
+    "avg_ev_pct": 16.8,
+    "exp_win_pct": 55.9
+   },
+   {
+    "tier": 2,
+    "bets": 1211,
+    "wins": 502,
+    "losses": 695,
+    "pushes": 14,
+    "win_pct": 41.9,
+    "units_risked": 1816.5,
+    "units_pl": -203.4,
+    "roi_pct": -11.2,
+    "avg_ev_pct": 36.7,
+    "exp_win_pct": 60.3
+   }
+  ],
+  "by_season": [
+   {
+    "season": 2018,
+    "bets": 434,
+    "wins": 203,
+    "losses": 227,
+    "pushes": 4,
+    "win_pct": 47.2,
+    "units_risked": 532.0,
+    "units_pl": -17.1,
+    "roi_pct": -3.2,
+    "avg_ev_pct": 26.4,
+    "exp_win_pct": 58.7
+   },
+   {
+    "season": 2019,
+    "bets": 425,
+    "wins": 190,
+    "losses": 227,
+    "pushes": 8,
+    "win_pct": 45.6,
+    "units_risked": 513.0,
+    "units_pl": -36.0,
+    "roi_pct": -7.0,
+    "avg_ev_pct": 25.0,
+    "exp_win_pct": 59.4
+   },
+   {
+    "season": 2020,
+    "bets": 476,
+    "wins": 223,
+    "losses": 250,
+    "pushes": 3,
+    "win_pct": 47.1,
+    "units_risked": 572.0,
+    "units_pl": -30.7,
+    "roi_pct": -5.4,
+    "avg_ev_pct": 25.6,
+    "exp_win_pct": 58.5
+   },
+   {
+    "season": 2021,
+    "bets": 428,
+    "wins": 175,
+    "losses": 248,
+    "pushes": 5,
+    "win_pct": 41.4,
+    "units_risked": 509.0,
+    "units_pl": -72.7,
+    "roi_pct": -14.3,
+    "avg_ev_pct": 26.5,
+    "exp_win_pct": 56.2
+   },
+   {
+    "season": 2022,
+    "bets": 421,
+    "wins": 197,
+    "losses": 216,
+    "pushes": 8,
+    "win_pct": 47.7,
+    "units_risked": 493.0,
+    "units_pl": 2.7,
+    "roi_pct": 0.6,
+    "avg_ev_pct": 23.0,
+    "exp_win_pct": 57.0
+   },
+   {
+    "season": 2023,
+    "bets": 398,
+    "wins": 159,
+    "losses": 232,
+    "pushes": 7,
+    "win_pct": 40.7,
+    "units_risked": 449.0,
+    "units_pl": -68.0,
+    "roi_pct": -15.1,
+    "avg_ev_pct": 20.1,
+    "exp_win_pct": 55.8
+   },
+   {
+    "season": 2024,
+    "bets": 402,
+    "wins": 184,
+    "losses": 213,
+    "pushes": 5,
+    "win_pct": 46.3,
+    "units_risked": 461.0,
+    "units_pl": -31.7,
+    "roi_pct": -6.9,
+    "avg_ev_pct": 21.5,
+    "exp_win_pct": 57.2
+   },
+   {
+    "season": 2025,
+    "bets": 403,
+    "wins": 193,
+    "losses": 209,
+    "pushes": 1,
+    "win_pct": 48.0,
+    "units_risked": 463.5,
+    "units_pl": -5.4,
+    "roi_pct": -1.2,
+    "avg_ev_pct": 22.3,
+    "exp_win_pct": 56.6
+   },
+   {
+    "season": 2026,
+    "bets": 292,
+    "wins": 126,
+    "losses": 162,
+    "pushes": 4,
+    "win_pct": 43.8,
+    "units_risked": 339.0,
+    "units_pl": -14.8,
+    "roi_pct": -4.4,
+    "avg_ev_pct": 22.9,
+    "exp_win_pct": 57.1
+   }
+  ],
+  "warned": {
+   "bets": 178,
+   "wins": 80,
+   "losses": 94,
+   "pushes": 4,
+   "win_pct": 46.0,
+   "units_risked": 267.0,
+   "units_pl": -29.7,
+   "roi_pct": -11.1,
+   "avg_ev_pct": 39.5,
+   "exp_win_pct": 71.4
+  },
+  "not_warned": {
+   "bets": 3209,
+   "wins": 1444,
+   "losses": 1728,
+   "pushes": 37,
+   "win_pct": 45.5,
+   "units_risked": 3725.5,
+   "units_pl": -229.2,
+   "roi_pct": -6.2,
+   "avg_ev_pct": 23.0,
+   "exp_win_pct": 56.7
+  },
+  "per_week": 19.6
+ },
+ "anchored": {
+  "all": {
+   "bets": 848,
+   "wins": 375,
+   "losses": 458,
+   "pushes": 15,
+   "win_pct": 45.0,
+   "units_risked": 1019.0,
+   "units_pl": 35.8,
+   "roi_pct": 3.5,
+   "avg_ev_pct": 8.3,
+   "exp_win_pct": 46.3
+  },
+  "by_market": [
+   {
+    "market": "ml",
+    "bets": 395,
+    "wins": 147,
+    "losses": 246,
+    "pushes": 2,
+    "win_pct": 37.4,
+    "units_risked": 491.5,
+    "units_pl": 15.9,
+    "roi_pct": 3.2,
+    "avg_ev_pct": 9.0,
+    "exp_win_pct": 38.5
+   },
+   {
+    "market": "spread",
+    "bets": 256,
+    "wins": 117,
+    "losses": 128,
+    "pushes": 11,
+    "win_pct": 47.8,
+    "units_risked": 301.5,
+    "units_pl": -9.7,
+    "roi_pct": -3.2,
+    "avg_ev_pct": 7.7,
+    "exp_win_pct": 52.6
+   },
+   {
+    "market": "total",
+    "bets": 197,
+    "wins": 111,
+    "losses": 84,
+    "pushes": 2,
+    "win_pct": 56.9,
+    "units_risked": 226.0,
+    "units_pl": 29.5,
+    "roi_pct": 13.1,
+    "avg_ev_pct": 7.4,
+    "exp_win_pct": 53.7
+   }
+  ],
+  "by_tier": [
+   {
+    "tier": 1,
+    "bets": 506,
+    "wins": 234,
+    "losses": 263,
+    "pushes": 9,
+    "win_pct": 47.1,
+    "units_risked": 506.0,
+    "units_pl": 31.6,
+    "roi_pct": 6.2,
+    "avg_ev_pct": 6.3,
+    "exp_win_pct": 46.9
+   },
+   {
+    "tier": 2,
+    "bets": 342,
+    "wins": 141,
+    "losses": 195,
+    "pushes": 6,
+    "win_pct": 42.0,
+    "units_risked": 513.0,
+    "units_pl": 4.2,
+    "roi_pct": 0.8,
+    "avg_ev_pct": 11.1,
+    "exp_win_pct": 45.3
+   }
+  ],
+  "by_season": [
+   {
+    "season": 2018,
+    "bets": 206,
+    "wins": 98,
+    "losses": 105,
+    "pushes": 3,
+    "win_pct": 48.3,
+    "units_risked": 258.5,
+    "units_pl": 24.5,
+    "roi_pct": 9.5,
+    "avg_ev_pct": 9.5,
+    "exp_win_pct": 46.4
+   },
+   {
+    "season": 2019,
+    "bets": 169,
+    "wins": 75,
+    "losses": 91,
+    "pushes": 3,
+    "win_pct": 45.2,
+    "units_risked": 212.0,
+    "units_pl": 5.9,
+    "roi_pct": 2.8,
+    "avg_ev_pct": 9.0,
+    "exp_win_pct": 47.6
+   },
+   {
+    "season": 2020,
+    "bets": 99,
+    "wins": 47,
+    "losses": 51,
+    "pushes": 1,
+    "win_pct": 48.0,
+    "units_risked": 114.5,
+    "units_pl": 11.3,
+    "roi_pct": 9.9,
+    "avg_ev_pct": 7.5,
+    "exp_win_pct": 47.7
+   },
+   {
+    "season": 2021,
+    "bets": 99,
+    "wins": 38,
+    "losses": 59,
+    "pushes": 2,
+    "win_pct": 39.2,
+    "units_risked": 112.5,
+    "units_pl": -10.6,
+    "roi_pct": -9.5,
+    "avg_ev_pct": 7.2,
+    "exp_win_pct": 46.1
+   },
+   {
+    "season": 2022,
+    "bets": 134,
+    "wins": 63,
+    "losses": 67,
+    "pushes": 4,
+    "win_pct": 48.5,
+    "units_risked": 163.5,
+    "units_pl": 10.7,
+    "roi_pct": 6.6,
+    "avg_ev_pct": 8.0,
+    "exp_win_pct": 46.7
+   },
+   {
+    "season": 2023,
+    "bets": 49,
+    "wins": 16,
+    "losses": 31,
+    "pushes": 2,
+    "win_pct": 34.0,
+    "units_risked": 52.0,
+    "units_pl": -11.9,
+    "roi_pct": -22.9,
+    "avg_ev_pct": 6.6,
+    "exp_win_pct": 46.2
+   },
+   {
+    "season": 2024,
+    "bets": 31,
+    "wins": 12,
+    "losses": 19,
+    "pushes": 0,
+    "win_pct": 38.7,
+    "units_risked": 35.0,
+    "units_pl": 0.4,
+    "roi_pct": 1.3,
+    "avg_ev_pct": 7.2,
+    "exp_win_pct": 44.4
+   },
+   {
+    "season": 2025,
+    "bets": 61,
+    "wins": 26,
+    "losses": 35,
+    "pushes": 0,
+    "win_pct": 42.6,
+    "units_risked": 71.0,
+    "units_pl": 5.5,
+    "roi_pct": 7.7,
+    "avg_ev_pct": 7.4,
+    "exp_win_pct": 39.9
+   },
+   {
+    "season": 2026,
+    "bets": 55,
+    "wins": 21,
+    "losses": 34,
+    "pushes": 0,
+    "win_pct": 38.2,
+    "units_risked": 63.5,
+    "units_pl": -0.2,
+    "roi_pct": -0.4,
+    "avg_ev_pct": 7.3,
+    "exp_win_pct": 43.9
+   }
+  ],
+  "per_week": 4.9
+ },
+ "tuning": [
+  {
+   "half_life_wk": 10,
+   "lam": 150,
+   "k0": 400,
+   "r": 0.85,
+   "score": 2.00256
+  }
+ ],
+ "gap_buckets": [
+  {
+   "market": "spread",
+   "gap": "0-1",
+   "games": 612,
+   "model_side_win_pct": 47.6
+  },
+  {
+   "market": "spread",
+   "gap": "1-2",
+   "games": 497,
+   "model_side_win_pct": 51.8
+  },
+  {
+   "market": "spread",
+   "gap": "2-3",
+   "games": 398,
+   "model_side_win_pct": 51.0
+  },
+  {
+   "market": "spread",
+   "gap": "3-4",
+   "games": 272,
+   "model_side_win_pct": 50.0
+  },
+  {
+   "market": "spread",
+   "gap": "4-6",
+   "games": 319,
+   "model_side_win_pct": 49.7
+  },
+  {
+   "market": "spread",
+   "gap": "6+",
+   "games": 129,
+   "model_side_win_pct": 42.9
+  },
+  {
+   "market": "total",
+   "gap": "0-1",
+   "games": 532,
+   "model_side_win_pct": 54.6
+  },
+  {
+   "market": "total",
+   "gap": "1-2",
+   "games": 485,
+   "model_side_win_pct": 51.7
+  },
+  {
+   "market": "total",
+   "gap": "2-3",
+   "games": 439,
+   "model_side_win_pct": 51.8
+  },
+  {
+   "market": "total",
+   "gap": "3-4",
+   "games": 327,
+   "model_side_win_pct": 48.8
+  },
+  {
+   "market": "total",
+   "gap": "4-6",
+   "games": 335,
+   "model_side_win_pct": 53.0
+  },
+  {
+   "market": "total",
+   "gap": "6+",
+   "games": 109,
+   "model_side_win_pct": 49.1
+  }
+ ],
+ "calibration_spread_pure": [
+  {
+   "bucket": "(0.5, 0.55]",
+   "bets": 113,
+   "model_p": 53.8,
+   "actual": 47.8
+  },
+  {
+   "bucket": "(0.55, 0.6]",
+   "bets": 389,
+   "model_p": 57.7,
+   "actual": 47.8
+  },
+  {
+   "bucket": "(0.6, 0.65]",
+   "bets": 317,
+   "model_p": 62.1,
+   "actual": 49.5
+  },
+  {
+   "bucket": "(0.65, 0.7]",
+   "bets": 185,
+   "model_p": 67.3,
+   "actual": 53.0
+  },
+  {
+   "bucket": "(0.7, 1.0]",
+   "bets": 86,
+   "model_p": 73.7,
+   "actual": 48.8
+  }
+ ]
+}
