@@ -489,6 +489,8 @@ def update_tracker(log: dict, games_out: list, results: dict, now: datetime) -> 
             e["modes"] = p["modes"]
             e["qb_confirmed"] = bool(g["qb"]["home"]["confirmed"] and g["qb"]["away"]["confirmed"])
     for k, e in log.items():
+        if k.startswith("_"):          # "_teasers" holds the teaser tracker, graded separately
+            continue
         if "result" in e or e["game_id"] not in results:
             continue
         r = results[e["game_id"]]
