@@ -384,6 +384,10 @@ def main():
         "version": 2, "built": M.utcnow(), "test_seasons": f"{min(TEST)}-{max(TEST)}", "current_season": C.cur,
         "note": "Bets placed at CLOSING lines and odds from nflverse - close to how you bet (just before kickoff).",
         "rules": M.DEFAULT_RULES, "rules_result": block(res),
+        "previous_rule_set": ({"name": (old_bt.get("rules") or {}).get("name", "B"),
+                               **{k: old_bt["rules_result"][k] for k in ("all", "chosen_2018_21", "check_2022_25", "per_week")}}
+                              if old_bt.get("rules_result") and (old_bt.get("rules") or {}).get("name") != M.DEFAULT_RULES["name"]
+                              else old_bt.get("previous_rule_set")),
         "previous_rules": old_bt.get("previous_rules") or ({"pure": old_bt["pure"].get("all"), "anchored": old_bt["anchored"].get("all"),
                                                              "label": "v2 with your original thresholds"} if old_bt.get("pure") else None),
         "accuracy": acc, "accuracy_mean": {k: mean_acc(k) for k in ("rmse_margin_model", "rmse_margin_market", "rmse_total_model", "rmse_total_market")},

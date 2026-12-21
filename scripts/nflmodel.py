@@ -677,14 +677,15 @@ def ev(pw, pp, price):
 
 
 DEFAULT_RULES = {
-    # Rule set B (chosen on 2018-21, checked on 2022-25; see backtest).
-    # pure_*: pure-model leg. anch_*: market-anchored leg. A side qualifies if either leg does.
-    # 1.5u when the anchored EV clears anch_ev[1], or when both legs qualify (both_upgrade).
-    "name": "B",
-    "spread": {"pure_on": True, "pure_gap": 4.0, "pure_gap_max": None, "pure_cal_floor": None,
+    # Rule set C (Dec 21, 2026): market-anchored totals only, EV >= 8% at 1u. Spreads and moneylines off
+    # (anchored spreads showed no edge at any model weight). Teasers are separate (TEASER_RULES).
+    # pure_*: pure-model leg. anch_*: market-anchored leg. A side qualifies if either enabled leg does.
+    # anch_ev = [1u threshold, 1.5u threshold or None for no 1.5u tier].
+    "name": "C",
+    "spread": {"pure_on": False, "pure_gap": 4.0, "pure_gap_max": None, "pure_cal_floor": None,
                "anch_on": False, "anch_ev": [0.05, 0.08], "both_upgrade": True},
-    "total": {"pure_on": True, "pure_gap": 4.0, "pure_gap_max": 7.0, "pure_cal_floor": 0.0,
-              "anch_on": True, "anch_ev": [0.05, 0.08], "both_upgrade": True},
+    "total": {"pure_on": False, "pure_gap": 4.0, "pure_gap_max": 7.0, "pure_cal_floor": 0.0,
+              "anch_on": True, "anch_ev": [0.08, None], "both_upgrade": False},
     "ml": {"pure_on": False, "pure_ev": 0.05, "pure_sgap": 4.0, "pure_cal_floor": None,
            "anch_on": False, "anch_ev": [0.12, 0.20], "both_upgrade": True},
     "units": [1.0, 1.5],
@@ -709,7 +710,8 @@ def side_tier(market, gap_p, ev_p, cal, ev_a, sgap_p=None, rules=DEFAULT_RULES):
             pure = False
     at = 0
     if r.get("anch_on") and ev_a is not None and ev_a > 0:
-        at = 2 if ev_a >= r["anch_ev"][1] else (1 if ev_a >= r["anch_ev"][0] else 0)
+        hi = r["anch_ev"][1]
+        at = 2 if (hi is not None and ev_a >= hi) else (1 if ev_a >= r["anch_ev"][0] else 0)
     modes = (["pure"] if pure else []) + (["anchored"] if at else [])
     if not modes:
         return 0, []
