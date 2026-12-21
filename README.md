@@ -1,4 +1,4 @@
-# NFL Game Edge Model (spreads, totals, teasers), v2.2
+# NFL Game Edge Model (anchored totals + teasers), v2.3
 
 A static web app (GitHub Pages) plus a free scheduled data job (GitHub Actions). Each week it:
 1. Rebuilds opponent-adjusted team ratings from nflverse play-by-play: EPA, special teams, pace, pressure.
@@ -188,20 +188,30 @@ Probabilities   = historical distribution of final margins/totals around that ex
 
 The coefficients are refit monthly; the **Model & backtest** tab always shows the current ones.
 
-## Edge rules (rule set B)
+## Edge rules (rule set C, since Dec 21, 2026)
 
-Each side (e.g. "Under 50.5") is checked with two legs: the **pure model** and **market-anchored**.
+Every non-teaser play is **anchored to the market line**: the projection is the market (Pinnacle, or the US median) moved by 17% of the model's disagreement on totals.
 
-| Market | Pure leg qualifies when… | Anchored leg qualifies when… | Size |
+| Market | Plays when… | Size |
+|---|---|---|
+| **Total** | market-anchored EV ≥ **8%** at the best US price | 1u |
+| Spread | off (anchored spreads showed no edge at any model weight, 15–100%) | — |
+| Moneyline | off | — |
+| **Teasers** | unchanged (Teasers tab) | 1u |
+
+**Rule set C backtest** (out-of-sample, closing lines):
+
+| Period | Bets | W-L-P | ROI |
 |---|---|---|---|
-| **Spread** | gap ≥ 4 pts (EV > 0) | off | 1u |
-| **Total** | gap 4–7 pts **and** calibrated EV ≥ 0% | EV ≥ 5% | 1u if either leg qualifies; **1.5u if both legs agree, or anchored EV ≥ 8%** |
-| **Moneyline** | off | off | — |
+| 2018–21 | 70 | 39-30-1 | +12.1% |
+| 2022–25 | 25 | 14-11 | +9.9% |
+| **2018–25** | **95** | **53-41-1** | **+11.5%** |
+| 2026 to date | 11 | 5-6 | −10.5% |
 
-- **How B was chosen:** about 150 combinations were tested on 2018–21, and the best was then checked on 2022–25 (see Backtest).
-- **Changing the rules:** every number and on/off switch is editable on the site under Settings.
-- **Alerts and the Play tracker** always use the defaults in `scripts/nflmodel.py` (`DEFAULT_RULES`).
-- **⚠ check inputs:** flagged when the gap is over 6 pts (spread) or 7 pts (total).
+- **Volume:** about 0.5 plays a week, plus about 0.5 teasers.
+- **How C was chosen:** after looking at both periods (Dec 21 sweep), so 2022–25 isn't a fully clean check. 95 bets is not statistically significant either.
+- **Rule set B** (Dec 12–21), for comparison: +3.3% over 727 bets.
+- **Settings:** every rule is still editable under Settings → Edge rules. Saved B settings reset to C automatically.
 
 ## Backtest (2018–2025, out-of-sample, at closing lines, which is close to how you bet)
 
@@ -230,6 +240,15 @@ Each side (e.g. "Under 50.5") is checked with two legs: the **pure model** and *
 - **2026 so far is negative** on a small sample. The Play tracker shows how B does live.
 - **Most of the value is in totals and the 1.5u "both agree" plays.** Spreads at 4+ points are about breakeven.
 - **Accuracy:** v2 halved the spread-error gap to the closing line, and the anchored weight on the model went from 0 to 0.15. Rain is tested on the first refit in GitHub Actions.
+
+## Tested and not adopted (Dec 21, 2026)
+
+**Anchored-only plays with a heavier model weight** were tested with the live model (rain included), out-of-sample at closing lines, 2018–2026.
+- **Spreads:** raising the model's weight on the line from the fitted ~15% up to 100% did not create an edge. Every weight ran about −2% to −3% overall (about the vig). The few positive cells, e.g. 50% weight with gap ≥ 3 at +7.5% on 70 bets, flipped sign between periods. Weighting only the "news" factors (QB, injuries, rest) at full strength was also negative (−0.8% to −7.5%).
+- **The fitted spread weight has shrunk over time:** 0.33 in 2018 → 0.15 now. The closing spread already reflects most of what the model knows.
+- **Totals:** anchored EV ≥ 8% (1u) went +12.1% (2018–21) and +9.9% (2022–25), but −10.5% in 2026 (11 bets): +9.2% on 106 bets overall. That's not significant.
+- **Decision (same day):** adopted anchored totals at EV ≥ 8% as rule set C. Spreads are off; teasers are unchanged.
+- **Live (weeks 14–15):** rule set B 9-14 on 23 tracked plays; teasers 1-0.
 
 ## Troubleshooting
 

@@ -105,7 +105,7 @@ function sideTier(market, gapP, evP, cal, evA, sgapP, R) {
     if (pure && r.pure_cal_floor != null && cal != null && cal < r.pure_cal_floor) pure = false;
   }
   let at = 0;
-  if (r.anch_on && evA != null && evA > 0) at = evA >= r.anch_ev[1] ? 2 : evA >= r.anch_ev[0] ? 1 : 0;
+  if (r.anch_on && evA != null && evA > 0) at = (r.anch_ev[1] != null && evA >= r.anch_ev[1]) ? 2 : evA >= r.anch_ev[0] ? 1 : 0;
   const modes = [...(pure ? ["pure"] : []), ...(at ? ["anchored"] : [])];
   if (!modes.length) return [0, []];
   return [(at === 2 || (pure && at && r.both_upgrade !== false)) ? 2 : 1, modes];
@@ -270,7 +270,10 @@ function rPlays() {
     <div class="kpi">Waiting on QB confirm<b>${rows.filter(r => !r.c.confirmed && !r.c.started).length}</b></div>
     <div class="kpi">Flagged by both modes<b>${ready.filter(r => r.both).length}</b></div>
     <div class="kpi">Teasers ready<b><a href="#" onclick="TAB='teasers';render();return false">${pairLegs(D.games.flatMap(g => teaserLegs(g, computeGame(g))).filter(l => l.qualified && l.confirmed && !l.started), 2).length}</a></b></div></div>
-    <p class="note">Rule set ${esc(R.name)}: spreads = pure gap ≥ ${R.spread.pure_gap} pts (1u); totals = pure gap ${R.total.pure_gap}–${R.total.pure_gap_max ?? "∞"} pts with Cal. EV ≥ ${pct(R.total.pure_cal_floor ?? -1)}, <i>or</i> anchored EV ≥ ${pct(R.total.anch_ev[0], 0)}; 1.5u when both legs agree or anchored EV ≥ ${pct(R.total.anch_ev[1], 0)}.${R.ml.pure_on || R.ml.anch_on ? "" : " Moneylines off."} Green rows = both legs agree. "Model EV" is the pure model's (not calibrated); "Cal. EV" is the market-anchored EV. Line move ✓ = sharp line moved toward the pick since the first pull. ⚠ = gap over ${R.warn.spread} pts (spread) / ${R.warn.total} pts (total).</p></div>`;
+    <p class="note">Rule set ${esc(R.name)}: ${["spread", "total", "ml"].map(mk => { const r = R[mk], parts = [];
+      if (r.pure_on) parts.push(mk === "ml" ? `pure EV ≥ ${pct(r.pure_ev, 0)}` : `pure gap ${r.pure_gap}${r.pure_gap_max != null ? "–" + r.pure_gap_max : "+"} pts`);
+      if (r.anch_on) parts.push(`anchored EV ≥ ${pct(r.anch_ev[0], 0)}${r.anch_ev[1] != null ? ` (1.5u at ${pct(r.anch_ev[1], 0)})` : ""}`);
+      return `${{ spread: "spreads", total: "totals", ml: "moneylines" }[mk]} ${parts.length ? parts.join(" or ") : "off"}`; }).join(" · ")}. Teasers are on the Teasers tab. "Cal. EV" is the market-anchored EV (the one plays are judged on); "Model EV" is the pure model's, shown for reference. Line move ✓ = sharp line moved toward the pick since the first pull.</p></div>`;
   h += `<div class="card tw"><table><thead><tr><th>Size</th><th>Pick</th><th class="num">Price</th><th>Book</th><th>Game</th><th class="num">Model</th><th class="num">Market</th><th class="num">Gap</th><th class="num">Model EV</th><th class="num">Cal. EV</th><th>Line move</th><th>Modes</th><th>Flags</th><th></th></tr></thead><tbody>`;
   if (!rows.length) h += `<tr><td colspan="14" class="mute">No plays meet your thresholds right now.</td></tr>`;
   for (const r of rows) {
@@ -567,6 +570,7 @@ function rModel() {
     (x.by_modes || []).map(r => `<tr><td>&nbsp;&nbsp;${ML[r.modes] || r.modes}</td>${s(r)}</tr>`).join("");
   let h = `<div class="card"><b>Backtest ${BT.test_seasons}: out-of-sample, at closing lines</b><p class="note">${esc(BT.note)} Each season was predicted by a model fitted only on earlier seasons. Breakeven at −110 is 52.4%.</p>
     <div class="tw"><table><thead>${head}</thead><tbody>${block(BT.rules_result, "Rule set " + (BT.rules?.name || "B"))}
+    ${BT.previous_rule_set ? `<tr><td colspan="6" class="mute" style="padding-top:12px">Previous rule set ${esc(BT.previous_rule_set.name)} (as last backtested)</td></tr><tr><td>Rule set ${esc(BT.previous_rule_set.name)} (${BT.previous_rule_set.per_week}/week)</td>${s(BT.previous_rule_set.all)}</tr><tr><td>&nbsp;&nbsp;2018–21</td>${s(BT.previous_rule_set.chosen_2018_21)}</tr><tr><td>&nbsp;&nbsp;2022–25</td>${s(BT.previous_rule_set.check_2022_25)}</tr>` : ""}
     ${BT.previous_rules ? `<tr><td colspan="6" class="mute" style="padding-top:12px">Same model, your original thresholds (2018–25)</td></tr><tr><td>Pure model</td>${s(BT.previous_rules.pure)}</tr><tr><td>Market-anchored</td>${s(BT.previous_rules.anchored)}</tr>` : ""}
     ${BT.v1 && BT.v1.pure ? `<tr><td colspan="6" class="mute" style="padding-top:12px">Previous version (v1)</td></tr><tr><td>v1 Pure model</td>${s(BT.v1.pure.all)}</tr><tr><td>v1 Market-anchored</td>${s(BT.v1.anchored.all)}</tr>` : ""}</tbody></table></div></div>`;
   if (BT.accuracy_mean) { const a = BT.accuracy_mean; const v1a = BT.v1 && BT.v1.accuracy ? BT.v1.accuracy.filter(r => r.season >= 2018 && r.season <= 2025) : [];
@@ -595,7 +599,7 @@ function rSettings() {
   D.games.forEach(g => g.offers.filter(o => o.region === "us").forEach(o => books[o.key] = o.book));
   const inp = (path, v, step = 0.5) => `<input type="number" step="${step}" value="${v}" onchange="setRule('${path}',this.value)">`;
   const ck = (path, v) => `<input type="checkbox" ${v ? "checked" : ""} onchange="setRule('${path}',this.checked)">`;
-  const num = (path, v, pctg) => v == null && !pctg ? `<input type="number" step="0.5" placeholder="none" value="" onchange="setRule('${path}',this.value)">` : inp(path, pctg ? (v == null ? "" : (v * 100).toFixed(1)) : v, pctg ? 0.5 : 0.5);
+  const num = (path, v, pctg) => v == null ? `<input type="number" step="0.5" placeholder="none" value="" onchange="setRule('${path}',this.value)">` : inp(path, pctg ? (v * 100).toFixed(1) : v, 0.5);
   const row = (mk, label) => { const r = R[mk]; return `<tr><td>${label}</td><td>${ck(mk + ".pure_on", r.pure_on)}</td>
     <td>${mk === "ml" ? "EV ≥ " + num(mk + ".pure_ev", r.pure_ev, true) + "% & spread gap ≥ " + num(mk + ".pure_sgap", r.pure_sgap) : num(mk + ".pure_gap", r.pure_gap) + " to " + num(mk + ".pure_gap_max", r.pure_gap_max)}</td>
     <td>${num(mk + ".pure_cal_floor", r.pure_cal_floor, true)}%</td><td>${ck(mk + ".anch_on", r.anch_on)}</td><td>${num(mk + ".anch_ev.0", r.anch_ev[0], true)}%</td><td>${num(mk + ".anch_ev.1", r.anch_ev[1], true)}%</td>
