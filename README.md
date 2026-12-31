@@ -2,7 +2,7 @@
 
 A static web app (GitHub Pages) plus a free scheduled data job (GitHub Actions). Each week it:
 1. Rebuilds opponent-adjusted team ratings from nflverse play-by-play: EPA, special teams, pace, pressure.
-2. Projects each game's margin and total two ways: **Pure model** and **Market-anchored**.
+2. Projects each game's total anchored to the market line (the market moved by part of the model's disagreement), plus a factor projection used for teaser legs.
 3. Shops every US sportsbook for the best price and scores each side by gap (points) and expected value (EV).
 4. Sizes plays at 1u / 1.5u, sends new plays to Discord, tracks every flagged play automatically, and grades your saved bets.
 
@@ -41,7 +41,7 @@ Each week the best legs (highest model edge) are paired into 2-team teasers, nev
 | Injuries | **Starters (60%+ snaps)** from snap counts × injury report. Out/Doubtful pre-ticked; you decide on Questionable (optional) |
 | Selection | Rating settings tuned on real out-of-sample accuracy; factors chosen by forward selection on 2015–19 |
 | Edge rules | **Rule set B**: spreads 4+ pts (pure); totals pure 4–7 pts with calibrated EV ≥ 0 or anchored EV ≥ 5%; 1.5u when both agree or anchored EV ≥ 8%; moneylines off. Alerts show **line movement** |
-| Tracking | **Play tracker**: every flagged play graded automatically at its first-seen and last-seen (pre-kickoff) price |
+| Tracking | **Play tracker** = the model's record: every play and teaser **sent to you on Discord** is logged automatically, whether or not you bet it. It's graded at the alerted price and at the last pre-kickoff price, and tagged with the rule set in force |
 | Your input | **Skip** button with a reason, so you can see how skipped plays would have done |
 | Odds timing | Pulls before each kickoff window, **Sunday 7:00 AM Central** year-round, plus an on-demand **↻ Refresh odds** button |
 | Upkeep | **Monthly automatic refit** (1st of each month) |
@@ -54,7 +54,7 @@ Each week the best legs (highest model edge) are paired into 2-team teasers, nev
 | Kickoff weather (wind, temp, rain/snow) | Open-Meteo (free) | Every run |
 | Odds from every US book + Pinnacle (the sharp anchor) | The Odds API (free key) | See schedule below |
 | Discord alerts for new or upgraded plays | Discord webhook | After each odds pull |
-| Play tracker + grading of your saved bets | nflverse scores + closing lines | Automatic |
+| Play tracker (every Discord-alerted play and teaser, logged when sent) + grading | nflverse scores + closing lines | Automatic |
 | Refit + backtest | GitHub Actions | 1st of every month |
 | **Confirm a QB** when the starter is Questionable / Out / unclear | **You** | When the site shows **QB?** |
 | **Save bet** / **Skip** | **You** | Per play |
@@ -156,12 +156,12 @@ Bets, skips, QB confirmations, injury ticks and settings all sync.
 
 ## Weekly workflow
 
-1. **Before you bet:** open **Plays**, or tap ↻ Refresh odds first if the last pull is old.
-2. **Confirm QBs:** any dimmed row shows **Confirm QB**. Pick the starter on **Games & QBs** and click Confirm.
+1. **Before you bet:** open **Plays**, or tap ↻ Refresh odds first if the last pull is old. Plays shows everything to bet this week in one place: suggested **teasers** at the top, **totals** below.
+2. **Confirm QBs:** any dimmed row or "Waiting on QB confirm" count means a QB is uncertain. Pick the starter on **Games & QBs** and click Confirm.
 3. **Questionable starters (optional):** on Games & QBs, tick the ones you think will sit.
-4. **Check line movement and agreement:** the **Line move** column shows whether the sharp line moved toward ✓ or away from ✗ the pick this week. Green rows mean both legs agree; those are the 1.5u plays that did best in the backtest.
-5. **Bet or skip:** place the bet and click **Save bet**, or choose a **Skip…** reason.
-6. **Teasers tab:** if a 2-team teaser is suggested, check that the lines are still in range at DraftKings or FanDuel, bet it at −120, and click **Save teaser**. A leg that moved out of range (e.g. +2.5 → +3) no longer qualifies; ↻ Refresh shows the current state.
+4. **Check line movement:** the **Line move** column shows whether the sharp line moved toward ✓ or away from ✗ the pick this week.
+5. **Bet or skip:** place each bet and click **Save bet** / **Save teaser**, or choose a **Skip…** reason. For teasers, first check that the lines are still in range at DraftKings or FanDuel (e.g. +2.5, not +3) and that the price is −120.
+6. **Teasers tab (optional):** shows every teaser-eligible line this week, why each one does or doesn't qualify, and the teaser backtest.
 7. **After the games:** nothing to do. The Bet log, Skipped plays, Play tracker and Teaser tracker grade themselves.
 
 ## How the model works
@@ -240,6 +240,13 @@ Every non-teaser play is **anchored to the market line**: the projection is the 
 - **2026 so far is negative** on a small sample. The Play tracker shows how B does live.
 - **Most of the value is in totals and the 1.5u "both agree" plays.** Spreads at 4+ points are about breakeven.
 - **Accuracy:** v2 halved the spread-error gap to the closing line, and the anchored weight on the model went from 0 to 0.15. Rain is tested on the first refit in GitHub Actions.
+
+## Play tracker (since Dec 31, 2026)
+- **What it logs:** every straight play and teaser the moment it's sent to Discord, at the alerted price, whether or not you bet it. That makes the tracker the model's own record; your Bet log stays separate.
+- **QB rule:** games with an unconfirmed QB never alert, so their plays aren't logged. If a play disappears once you confirm the QB, it never counts. If it still qualifies, it alerts on the next odds pull and is logged then.
+- **What's graded:** both the alerted price and the last pre-kickoff price, so you can see whether waiting helps or hurts.
+- **Rule set tag:** each play carries the rule set in force when it was sent. Alerts sent before this change were backfilled from `alerts_state.json` (weeks 14–15 = rule set B, week 16 on = C).
+- **Other flagged plays** (never alerted) are kept as "watch" entries only and don't count.
 
 ## Tested and not adopted (Dec 21, 2026)
 
