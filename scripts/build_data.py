@@ -329,7 +329,9 @@ def fmt_price(x):
     return f"{int(x):+d}"
 
 
-def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[int, dict]:
+def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[int, dict, dict]:
+    """Returns (count, new_state, sent). sent = {"plays": [(game, play)], "teasers": [pair]} for every
+    new/upgraded alert that went out (or would have, when no webhook is set). The tracker logs exactly these."""
     hook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     modes = set((os.environ.get("ALERT_MODES") or "pure,anchored").replace(" ", "").split(","))
     min_units = float(os.environ.get("ALERT_MIN_UNITS", "1") or 1)
@@ -337,6 +339,7 @@ def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[
     site = os.environ.get("SITE_URL") or (f"https://{repo.split('/')[0]}.github.io/{repo.split('/')[1]}/" if "/" in repo else "")
     now = datetime.now(timezone.utc)
     lines, new_state, awaiting = [], dict(state), 0
+    sent_items = {"plays": [], "teasers": []}
     for g in games:
         if datetime.fromisoformat(g["kickoff_utc"].replace("Z", "+00:00")) <= now:
             continue
@@ -358,6 +361,7 @@ def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[
             new_state[k] = sig
             if not better:
                 continue
+            sent_items["plays"].append((g, top))
             both = len(top["modes"]) == 2
             icon = "🟢 **HIGH 1.5u**" if top["tier"] == 2 else "🔵 **1u**"
             modes_txt = "Pure ✔ / Anchored ✔" if both else ("Pure model" if top["modes"][0] == "pure" else "Market-anchored")
@@ -375,10 +379,11 @@ def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[
             new_state[k] = sig
             continue
         new_state[k] = sig
+        sent_items["teasers"].append(pr)
         legs_txt = " + ".join(f"**{teaser_label(lg)}** (@ {lg['book']}, edge {lg['gap']:+.1f})" for lg in pr)
         lines.append(f"🟣 **TEASER 6-pt 2-team ({M.TEASER_RULES['price']:+d})** · {legs_txt}")
     if not hook:
-        return 0, new_state
+        return 0, new_state, sent_items
     msgs = []
     if lines:
         head = f"**NFL edges — {len(lines)} new/upgraded play(s)**" + (f" · <{site}>" if site else "")
@@ -387,7 +392,7 @@ def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[
     if awaiting:
         msgs.append(f"⏳ {awaiting} game(s) with plays are waiting for you to confirm a QB on the site.")
     if not msgs:
-        return 0, new_state
+        return 0, new_state, sent_items
     chunks, cur = [], ""
     for m in msgs:
         if len(cur) + len(m) + 1 > 1900:
@@ -404,8 +409,8 @@ def send_alerts(games: list, state: dict, teasers: dict | None = None) -> tuple[
             sent += 1
         except Exception as e:  # noqa: BLE001
             print(f"WARN discord: {e}")
-            return sent, state  # keep old state so the alert is retried next run
-    return len(lines), new_state
+            return sent, state, {"plays": [], "teasers": []}  # keep old state so the alert is retried next run
+    return len(lines), new_state, sent_items
 
 
 # --------------------------------------------------------------------------------------
@@ -473,7 +478,14 @@ def inj_dict(rows):
 # --------------------------------------------------------------------------------------
 # Play tracker: every flagged play, graded automatically (no input needed)
 # --------------------------------------------------------------------------------------
-def update_tracker(log: dict, games_out: list, results: dict, now: datetime) -> dict:
+def _snap(p, stamp):
+    return {"t": stamp, "point": p["point"], "price": p["price"], "book": p["book"], "tier": p["tier"],
+            "units": p["units"], "gap": p.get("gap"), "ev": p.get("ev"), "cal": p.get("cal_ev")}
+
+
+def update_tracker(log: dict, games_out: list, results: dict, now: datetime, alerted=None, rules_name=None) -> dict:
+    """Every flagged play is watched (first/last seen). Plays sent to Discord get an "alerted" snapshot at the
+    alerted price; only those count in the record. Graded at the alerted price and at the last pre-kickoff price."""
     stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     for g in games_out:
         if datetime.fromisoformat(g["kickoff_utc"].replace("Z", "+00:00")) <= now:
@@ -488,17 +500,29 @@ def update_tracker(log: dict, games_out: list, results: dict, now: datetime) -> 
             e["last"] = snap
             e["modes"] = p["modes"]
             e["qb_confirmed"] = bool(g["qb"]["home"]["confirmed"] and g["qb"]["away"]["confirmed"])
+    for g, p in (alerted or []):
+        k = f"{g['game_id']}|{p['market']}|{p['side']}"
+        snap = _snap(p, stamp)
+        e = log.setdefault(k, {"game_id": g["game_id"], "season": g["season"], "week": g["week"], "home": g["home"],
+                               "away": g["away"], "kickoff": g["kickoff_utc"], "modes": p["modes"], "market": p["market"],
+                               "side": p["side"], "first": snap, "last": snap, "qb_confirmed": True})
+        if "alerted" not in e:
+            e["alerted"] = snap
+            e["rules"] = rules_name
+        e["alerted_last"] = snap
     for k, e in log.items():
         if k.startswith("_"):          # "_teasers" holds the teaser tracker, graded separately
             continue
-        if "result" in e or e["game_id"] not in results:
+        if e["game_id"] not in results or ("result" in e and ("alerted" not in e or "alerted" in e["result"])):
             continue
         r = results[e["game_id"]]
         m, tot = r["home_score"] - r["away_score"], r["home_score"] + r["away_score"]
         cl = r["close"]
         e["result"] = {}
-        for which in ("first", "last"):
-            b = e.get(which) or e["first"]
+        for which in ("first", "last", "alerted"):
+            if which not in e:
+                continue
+            b = e[which]
             if e["market"] == "total":
                 v = (tot - b["point"]) if e["side"] == "over" else (b["point"] - tot)
             else:
@@ -514,7 +538,8 @@ def update_tracker(log: dict, games_out: list, results: dict, now: datetime) -> 
     return log
 
 
-def update_teaser_tracker(log: dict, games_out: list, teasers: dict, results: dict, now: datetime, wk, season) -> dict:
+def update_teaser_tracker(log: dict, games_out: list, teasers: dict, results: dict, now: datetime, wk, season,
+                          alerted_teasers=None) -> dict:
     """Legs: graded at the teased line (first/last seen). Teasers: the suggested 2-team pairs, frozen once a leg kicks off."""
     pts = M.TEASER_RULES["points"]
     stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -529,6 +554,13 @@ def update_teaser_tracker(log: dict, games_out: list, teasers: dict, results: di
             e = T["legs"].setdefault(k, {**{x: lg[x] for x in ("game_id", "side", "team", "opp", "kind", "kickoff")},
                                          "season": season, "week": wk, "first": {"t": stamp, "point": lg["point"], "gap": lg["gap"], "book": lg["book"]}})
             e["last"] = {"t": stamp, "point": lg["point"], "gap": lg["gap"], "book": lg["book"]}
+    # teasers sent to Discord: these are the ones that count
+    A = T.setdefault("alerted", {})
+    for pr in (alerted_teasers or []):
+        k = "+".join(sorted(f"{lg['game_id']}:{lg['side']}" for lg in pr))
+        if k not in A:
+            A[k] = {"legs": [{x: lg[x] for x in ("game_id", "side", "team", "opp", "point", "teased", "book", "gap", "kind")} for lg in pr],
+                    "t": stamp, "price": M.TEASER_RULES["price"], "season": season, "week": wk}
     # pairs for this week: keep frozen ones, replace the rest with the current suggestion
     wkey = f"{season}-{wk}"
     cur = T["pairs"].get(wkey, [])
@@ -546,10 +578,10 @@ def update_teaser_tracker(log: dict, games_out: list, teasers: dict, results: di
         r = results[e["game_id"]]
         m = (r["home_score"] - r["away_score"]) * (1 if e["side"] == "home" else -1)
         e["result"] = {w: M.grade_teaser_leg(m, (e.get(w) or e["first"])["point"], pts) for w in ("first", "last")}
-    for wkey, plist in T["pairs"].items():
-        for p in plist:
-            if "result" in p or not all(lg["game_id"] in results for lg in p["legs"]):
-                continue
+    for p in list(T.get("alerted", {}).values()) + [p for plist in T["pairs"].values() for p in plist]:
+        if "result" in p or not all(lg["game_id"] in results for lg in p["legs"]):
+            continue
+        if True:
             lr = []
             for lg in p["legs"]:
                 r = results[lg["game_id"]]
@@ -563,7 +595,7 @@ def update_teaser_tracker(log: dict, games_out: list, teasers: dict, results: di
 def teaser_tracker_view(log: dict) -> dict:
     T = log.get("_teasers", {"legs": {}, "pairs": {}})
     legs = [e for e in T["legs"].values() if "result" in e]
-    pairs = [p for plist in T["pairs"].values() for p in plist]
+    pairs = list(T.get("alerted", {}).values())          # only teasers that were sent to you count
     done = [p for p in pairs if "result" in p]
     lw = [e["result"]["last"] for e in legs]
     return {"legs_graded": len(legs), "leg_win_pct": round(100 * sum(1 for x in lw if x == 1) / max(1, sum(1 for x in lw if x != 0.5)), 1) if legs else None,
@@ -573,17 +605,44 @@ def teaser_tracker_view(log: dict) -> dict:
             "recent_legs": sorted(T["legs"].values(), key=lambda e: e["kickoff"], reverse=True)[:120]}
 
 
+def backfill_alerts(log: dict, state: dict) -> None:
+    """One time: mark plays/teasers already sent to Discord (from alerts_state.json) as alerted.
+    Weeks 14-15 ran rule set B, week 16 on rule set C."""
+    meta = log.setdefault("_meta", {})
+    if meta.get("alert_backfill"):
+        return
+    for k, sig in state.items():
+        if k.startswith("teaser|"):
+            key = k.split("|", 1)[1]
+            T = log.setdefault("_teasers", {"legs": {}, "pairs": {}})
+            for wkey, plist in T.get("pairs", {}).items():
+                for p in plist:
+                    if "+".join(sorted(f"{lg['game_id']}:{lg['side']}" for lg in p["legs"])) == key:
+                        s_, w_ = (int(x) for x in wkey.split("-"))
+                        T.setdefault("alerted", {}).setdefault(key, {**p, "season": s_, "week": w_})
+            continue
+        e = log.get(k)
+        if not e or "alerted" in e:
+            continue
+        t = sig.get("tier", 1)
+        e["alerted"] = {**e["first"], "point": sig["point"], "price": sig["price"], "tier": t,
+                        "units": M.DEFAULT_RULES["units"][t - 1]}
+        e["rules"] = "B" if int(e.get("week", 0)) <= 15 else "C"
+        e.pop("result", None)
+    meta["alert_backfill"] = M.utcnow()
+
+
 def tracker_summary(log: dict) -> dict:
-    done = [e for e in log.values() if "result" in e]
+    done = [e for e in log.values() if "result" in e and "alerted" in e and "alerted" in e["result"]]
     out = {}
     lab = lambda e, key: ("both" if len(e.get("modes", [])) == 2 else (e.get("modes") or ["?"])[0]) if key == "modes" else (  # noqa: E731
-        f"{(e.get('last') or e['first'])['units']}u" if key == "size" else e[key])
-    for key in ("modes", "market", "size"):
+        f"{e['alerted']['units']}u" if key == "size" else (e.get("rules") or "?") if key == "rules" else e[key])
+    for key in ("rules", "market", "size"):
         for val in sorted({lab(e, key) for e in done}):
-            for which in ("first", "last"):
+            for which in ("alerted", "last"):
                 sub = [e for e in done if lab(e, key) == val]
                 rs = [e["result"][which] for e in sub]
-                units = sum((e.get(which) or e["first"])["units"] for e in sub)
+                units = sum(e[which]["units"] for e in sub)
                 dec = [r for r in rs if r["res"] != 0]
                 clv = [r["clv"] for r in rs if r["clv"] is not None]
                 out.setdefault(f"{key}:{val}", {})[which] = {
@@ -816,9 +875,10 @@ def main():
     # ---- alerts ----
     state = jload(os.path.join(DATA, "alerts_state.json"), {})
     n_alerts = 0
+    sent = {"plays": [], "teasers": []}
     teasers = week_teasers(gm_out, now)
     if gm_out and (pull or os.environ.get("ALERT_ALWAYS") == "1"):
-        n_alerts, state = send_alerts(gm_out, state, teasers)
+        n_alerts, state, sent = send_alerts(gm_out, state, teasers)
         jdump(os.path.join(DATA, "alerts_state.json"), state)
     keep = {g["game_id"] for g in gm_out} | {k for k in hist if k.startswith(str(season))}
     hist = {k: v for k, v in hist.items() if k in keep}
@@ -837,10 +897,12 @@ def main():
 
     # ---- automatic play tracker ----
     tracker = jload(os.path.join(DATA, "plays_log.json"), {})
-    tracker = update_tracker(tracker, gm_out, {r["game_id"]: r for r in results}, now)
-    tracker = update_teaser_tracker(tracker, gm_out, teasers, {r["game_id"]: r for r in results}, now, wk, season)
+    backfill_alerts(tracker, state)
+    tracker = update_tracker(tracker, gm_out, {r["game_id"]: r for r in results}, now, sent["plays"], rules["name"])
+    tracker = update_teaser_tracker(tracker, gm_out, teasers, {r["game_id"]: r for r in results}, now, wk, season,
+                                    sent["teasers"])
     jdump(os.path.join(DATA, "plays_log.json"), tracker)
-    recent = sorted([e for k, e in tracker.items() if not k.startswith("_")], key=lambda e: e["kickoff"], reverse=True)[:400]
+    recent = sorted([e for k, e in tracker.items() if not k.startswith("_") and "alerted" in e], key=lambda e: e["kickoff"], reverse=True)[:400]
 
     out = {
         "meta": {"built": M.utcnow(), "season": season, "week": wk,
